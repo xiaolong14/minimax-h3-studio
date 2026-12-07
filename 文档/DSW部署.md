@@ -1,0 +1,396 @@
+# DSW 部署
+
+本页只记录阿里云 DSW 环境相关操作；共用功能与 API 接入见 [README](../README.md)。
+
+以下命令在 DSW 的 Linux 终端执行。每个代码块对应一个操作，按说明整块复制即可执行。每个下载代码块均包含目录创建和完整下载参数。
+
+## 1. 先创建目录
+
+在 Notebook 中打开 Terminal，从任意目录执行下面整块命令。目录不存在时会自动创建，已有目录会直接复用。
+
+```bash
+mkdir -p /mnt/workspace/minimax/studio /tmp/tela-h3-runtime/downloads /tmp/tela-h3-runtime/models && \
+cd /mnt/workspace/minimax && \
+pwd && \
+df -h /tmp
+```
+
+执行后当前目录应显示 `/mnt/workspace/minimax`。`df` 的 `Avail` 列是临时盘可用空间，八个模型文件合计约 **76 GiB**，首次安装前至少准备 **90 GiB 可用空间**。
+
+| 内容 | 服务器路径 |
+|---|---|
+| 你上传的 Tela 安装包、操作文档 | `/mnt/workspace/minimax/` |
+| 配套页面代码，共四个小文件 | `/mnt/workspace/minimax/studio/` |
+| 校验清单、模型、依赖环境、缓存、生成视频 | `/tmp/tela-h3-runtime/` |
+
+`/tmp` 是临时目录，实例停止或切换后要重新确认文件是否还在。
+
+## 2. 放好安装包和配套代码
+
+服务器已有 **Tela v0.5.1** 的解压程序或安装包时，直接复用，只上传有改动的 Studio 文件。启动器先找运行目录内已安装的同版本程序，再查安装缓存、`/mnt/workspace/minimax/studio/resource/`、`/mnt/workspace/minimax/resource/` 和 `/mnt/workspace/minimax/`。支持官方文件名、带版本的 `tela-linux-x86_64-v0.5.1.tar.gz` 和本地备用包的 `tela-linux-x86_64 .tar.gz`。放在其他目录时可设置 `TELA_ASSET_PATH` 为服务器上的绝对文件路径。
+
+缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.1 安装包并保留原包。[官方 Linux x86_64 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.1/tela-linux-x86_64.tar.gz)
+
+把本地 `代码/` 中的八个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`server.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
+
+## 3. 一次下载全部模型权重
+
+完成第 2 步的代码准备后，从任意目录复制执行下面整块命令。CPU、GPU 实例均可使用，一次提交全部八个权重，使用 **8 路并行下载**，总大小约 **76 GiB**。
+
+以下模型大小按 2026-12-05 的 ModelScope 公开文件清单记录。下载时会按预期字节数确认文件完整，不读取已有权重做 SHA-256。
+
+| 模型文件 | 字节数 | 大小 |
+|---|---:|---:|
+| `minimax_h3_fl2va_pruned_int8_convrot.safetensors` | 20,970,379,616 | 19.53 GiB |
+| `minimax_h3_ref2va_pruned_int8_convrot.safetensors` | 20,970,379,616 | 19.53 GiB |
+| `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` | 27,141,342,152 | 25.28 GiB |
+| `minimax_h3_video_vae_fp16.safetensors` | 5,207,808,496 | 4.85 GiB |
+| `minimax_h3_video_vae_int8_convrot.safetensors` | 2,811,065,184 | 2.62 GiB |
+| `minimax_h3_audio_vae_fp32.safetensors` | 605,254,808 | 577.22 MiB |
+| `pika_h3_flex_fl2va_v1_bf16.safetensors` | 1,956,172,304 | 1.82 GiB |
+| `pika_h3_flex_ref2va_v1_bf16.safetensors` | 1,956,172,304 | 1.82 GiB |
+| **合计** | **81,618,574,480** | **76.01 GiB** |
+
+- 自动创建目录，模型保存到 `/tmp/tela-h3-runtime/models/`。
+- 已有模型文件按存在状态复用。缺少的文件会下载，未完成的 `.part` 文件会续传；下载未达到预期大小时直接报错，Studio 不会启动。
+- 终端显示总进度、已接收/总大小（MiB）和速度（MiB/s）。收到预期字节数后才会将下载文件改为正式权重文件名。
+- 已有正式文件与 ModelScope 记录的预期大小不符时会报错并保留文件，具体原因写入 `/tmp/tela-h3-runtime/logs/models-download.log`。
+
+```bash
+(
+  set -e
+  mkdir -p /mnt/workspace/minimax/studio /tmp/tela-h3-runtime/models /tmp/tela-h3-runtime/logs
+  cd /mnt/workspace/minimax/studio
+  if [ ! -s bootstrap.py ]; then
+    echo "请先上传 bootstrap.py 到 /mnt/workspace/minimax/studio/，然后重新执行。"
+    exit 1
+  fi
+
+  TELA_DATA_ROOT="/tmp/tela-h3-runtime" \
+  TELA_DOWNLOAD_WORKERS=8 \
+  MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION="${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  python3 -u - <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+import bootstrap
+
+root = bootstrap.choose_data_root()
+metadata = bootstrap.fetch_model_metadata()
+total = sum(int(item["Size"]) for item in metadata.values())
+log_path = root / "logs/models-download.log"
+
+def size(path):
+    try:
+        return path.stat().st_size
+    except FileNotFoundError:
+        return 0
+
+def received_bytes():
+    return sum(min(int(item["Size"]), max(size(root / "models" / name),
+        size(root / "models" / (name + ".part")))) for name, item in metadata.items())
+
+print(f"共 {len(metadata)} 个权重，{total / 1024**3:.2f} GiB，8 路并行。正在检查已有文件。")
+command = "from pathlib import Path; import bootstrap; bootstrap.download_models(Path('/tmp/tela-h3-runtime'))"
+previous, sampled_at = received_bytes(), time.monotonic()
+with log_path.open("w", encoding="utf-8") as log:
+    process = subprocess.Popen([sys.executable, "-u", "-c", command], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        while process.poll() is None:
+            time.sleep(1)
+            current, now = received_bytes(), time.monotonic()
+            speed = max(0, current - previous) / (now - sampled_at) / 1024**2
+            percent = current / total * 100
+            bar = "#" * int(percent / 5) + "-" * (20 - int(percent / 5))
+            print(f"\r[{bar}] {percent:6.2f}%  {current / 1024**2:,.1f}/{total / 1024**2:,.1f} MiB  {speed:,.1f} MiB/s", end="", flush=True)
+            previous, sampled_at = current, now
+    except KeyboardInterrupt:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise SystemExit("\n已中断，可重新执行本代码块续传。")
+print()
+if process.returncode:
+    print(log_path.read_text(encoding="utf-8")[-6000:])
+    raise SystemExit(f"下载未完成，请检查日志 {log_path}，修复后重新执行。")
+print("全部模型文件已就绪。")
+PY
+)
+```
+
+这块命令复用本项目 `bootstrap.py` 的模型清单和下载逻辑。它会准备文生、图生、多参考所需的主模型、文本编码器、VAE 和 Pika LoRA。Tela 和 Python 环境由第 4 节的启动命令准备。
+
+其他已核实文件的大小如下。Tela 安装包的大小及 SHA-256 已和官方发布文件核对。
+
+| 文件 | 字节数 | 大小 |
+|---|---:|---:|
+| `tela-linux-x86_64.tar.gz`（v0.5.1） | 608,283,809 | 580.10 MiB |
+| `SHA256SUMS.txt` | 371 | 371 B |
+
+## 4. 下载完成后启动页面
+
+全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查八个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
+
+```bash
+(
+  set -e
+  mkdir -p /mnt/workspace/minimax/studio /tmp/tela-h3-runtime/downloads
+  cd /mnt/workspace/minimax/studio
+
+  for file in start.sh bootstrap.py server.py index.html studio.css studio.js video_api.py video_jobs.py; do
+    if [ ! -s "$file" ]; then
+      echo "缺少代码文件 /mnt/workspace/minimax/studio/$file，请先同步配套代码。"
+      exit 1
+    fi
+  done
+
+  TELA_DATA_ROOT="/tmp/tela-h3-runtime" \
+  TELA_DOWNLOAD_WORKERS=8 \
+  TELA_VRAM_BUDGET="${TELA_VRAM_BUDGET:-auto}" \
+  MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION="${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  bash ./start.sh
+)
+```
+
+看到「复用已校验的 Tela v0.5.1 安装包」时，启动器正在从服务器本地文件解压。已安装的同版本可执行文件会直接复用。
+
+之后启动器安装缺少的运行依赖。八个模型文件都存在时直接复用并启动，跳过 ModelScope 清单请求和权重读取。缺少模型时只获取下载所需的文件大小，并行下载缺失文件。下载中断会保留 `.part` 供下次续传；文件未达到完整字节数时会报错停止，不启动 Studio。准备完成后，从 Notebook 的 **7860 端口代理**打开页面，状态显示“待命 · 点击生成时加载”。首次点击生成才启动 Tela 并加载模型。更改预算、Spark 或主模型时会重启推理进程。文生与图生可复用同一 FL2VA 进程。
+
+第 3 节批量下载会把详细进度写入 `logs/models-download.log`。终端总进度显示 100% 后，启动器还会核对本次新下载文件的预期字节数，并以正式文件名保存。已有文件采用快速复用，不逐字节读取或计算 SHA-256。
+
+运行需要 Linux x86_64、glibc 2.35 或更新版本、Tela 支持的 NVIDIA GPU，以及支持 CUDA 12.8 或更高版本的驱动。可用 `getconf GNU_LIBC_VERSION` 检查运行库。启动器允许 6GB 级及以上显卡进入低显存流程。主机内存、具体画幅和时长以实际生成验证为准。
+
+### 已部署实例更新代码
+
+1. 等页面上的生成任务全部完成，更新期间暂停提交新任务。
+2. 在 Notebook 文件浏览器打开 `/mnt/workspace/minimax/studio/`，同步本次改动的代码。升级到 v0.5.1 时需要同步 `bootstrap.py`、`server.py`、`index.html`、`studio.js`。大包已有就直接复用。服务会沿用临时盘现有任务记录、素材和成片。
+3. Studio 仍在 7860 运行时，从任意目录执行下面整块命令。它会先准备当前版本的 Tela，再复用现有 Python 环境、权重与任务库重启。首次启动或临时环境已清空时，使用本节上方的完整启动命令。
+
+```bash
+TELA_VRAM_BUDGET="${TELA_VRAM_BUDGET:-auto}" python3 - <<'PY'
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.request import urlopen
+
+studio = Path("/mnt/workspace/minimax/studio")
+runtime = Path("/tmp/tela-h3-runtime")
+server = studio / "server.py"
+python = runtime / "venv/bin/python"
+modules = (server, studio / "bootstrap.py", studio / "video_api.py", studio / "video_jobs.py")
+frontend = tuple(studio / name for name in ("index.html", "studio.css", "studio.js"))
+if not all(path.is_file() for path in (*modules, *frontend, python)):
+    raise SystemExit("缺少配套代码或虚拟环境，请检查上传文件和临时盘。")
+for module in modules:
+    compile(module.read_bytes(), str(module), "exec")
+
+listener = subprocess.check_output(["ss", "-Hltnp", "sport = :7860"], text=True)
+pids = set(re.findall(r"pid=(\d+)", listener))
+if len(pids) != 1:
+    raise SystemExit("无法确认唯一的 7860 服务进程，请检查监听状态。")
+pid = int(pids.pop())
+proc = Path(f"/proc/{pid}")
+argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+command = [os.fsencode(python), os.fsencode(server)]
+if argv not in (command, [command[0], b"-u", command[1]]):
+    raise SystemExit("7860 当前进程与本文的 Studio 启动配置不符。")
+env = dict(entry.split(b"=", 1) for entry in (proc / "environ").read_bytes().split(b"\0") if b"=" in entry)
+if env.get(b"TELA_UI_DATA") != os.fsencode(runtime):
+    raise SystemExit("当前 Studio 使用了其他数据目录，请先核对启动配置。")
+budget = os.environb[b"TELA_VRAM_BUDGET"].strip().lower()
+if budget not in {b"6gb", b"8gb", b"12gb", b"16gb", b"auto"}:
+    raise SystemExit("显存预算须为 6gb、8gb、12gb、16gb 或 auto。")
+env[b"TELA_VRAM_BUDGET"] = budget
+for name in (b"TELA_VIDEO_API_KEY", b"TELA_API_EXPORT_TOKEN", b"TELA_MAX_PENDING_JOBS"):
+    if name in os.environb:
+        env[name] = os.environb[name]
+capacity = env.get(b"TELA_MAX_PENDING_JOBS", b"1000")
+if not capacity.isdigit() or not 1 <= int(capacity) <= 100000:
+    raise SystemExit("TELA_MAX_PENDING_JOBS 须为 1–100000 的整数。")
+
+health_url = "http://127.0.0.1:7860/api/health"
+
+sys.path.insert(0, str(studio))
+from bootstrap import check_tela_binary, install_tela
+
+binary = install_tela(runtime)
+previous_binary = env.get(b"TELA_BIN")
+env[b"TELA_BIN"] = os.fsencode(binary)
+if previous_binary != env[b"TELA_BIN"]:
+    check_tela_binary(binary)
+    env[b"PATH"] = os.fsencode(binary.parent) + b":" + env.get(b"PATH", b"/usr/bin:/bin")
+    subprocess.run([str(binary), "doctor", "--json"], cwd=runtime, env=env, check=True)
+
+with urlopen(health_url, timeout=5) as response:
+    health = json.load(response)
+    if health["state"] not in {"idle", "ready"} or health.get("pending_jobs", 0):
+        raise SystemExit("还有排队或执行中的任务，请等任务结束后再重启。")
+
+log_path = runtime / "logs/studio-restart.log"
+log_path.parent.mkdir(parents=True, exist_ok=True)
+os.kill(pid, signal.SIGINT)
+for _ in range(80):
+    if not subprocess.check_output(["ss", "-Hltn", "( sport = :7860 or sport = :8765 )"]).strip():
+        break
+    time.sleep(0.5)
+else:
+    raise SystemExit("旧服务端口尚未释放，请检查 Studio 和 Tela 日志。")
+
+with log_path.open("ab") as log:
+    process = subprocess.Popen(
+        [str(python), "-u", str(server)], cwd=studio, env=env,
+        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+for _ in range(20):
+    if process.poll() is not None:
+        raise SystemExit(f"Studio 进程退出，请查看 {log_path}")
+    try:
+        with urlopen(health_url, timeout=2) as response:
+            health = json.load(response)
+        if health.get("ok") and health.get("data_root") == str(runtime):
+            print(f"Studio 已启动，状态 {health['state']}，日志 {log_path}")
+            break
+    except OSError:
+        pass
+    time.sleep(0.5)
+else:
+    raise SystemExit(f"未收到预期健康响应，请查看 {log_path}")
+PY
+```
+
+看到 `Studio 已启动，状态 idle` 后刷新 7860 页面。先用默认的横屏 480P、约 3 秒、自动显存预算生成一条文生视频，确认能看到成片预览。启动和快速重启命令都接受终端中显式设置的 `TELA_VRAM_BUDGET`。
+
+## 5. 单独下载文件，显示进度条
+
+CPU 或 GPU 实例均可执行。以下代码块使用绝对路径，从任意目录复制执行即可，所需目录会自动创建。每个文件一个代码块，进度条显示 **百分比、已下载大小、速度、剩余时间**，中断后重新执行同一块即可续传。
+
+**文生、图生主模型 FL2VA INT8**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/diffusion_models && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=diffusion_models%2Fminimax_h3_fl2va_pruned_int8_convrot.safetensors"
+```
+
+**多参考图主模型 Ref2VA INT8**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/diffusion_models && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=diffusion_models%2Fminimax_h3_ref2va_pruned_int8_convrot.safetensors"
+```
+
+**共用文本编码器 Qwen3-VL INT8**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/text_encoders && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=text_encoders%2Fqwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+```
+
+**视频 VAE FP16**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/vae && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/vae/minimax_h3_video_vae_fp16.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=vae%2Fminimax_h3_video_vae_fp16.safetensors"
+```
+
+**视频 VAE INT8**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/vae && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/vae/minimax_h3_video_vae_int8_convrot.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=vae%2Fminimax_h3_video_vae_int8_convrot.safetensors"
+```
+
+**音频 VAE FP32**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/vae && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/vae/minimax_h3_audio_vae_fp32.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=vae%2Fminimax_h3_audio_vae_fp32.safetensors"
+```
+
+**FL2VA 对应的 Pika 加速 LoRA**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/loras && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/loras/pika_h3_flex_fl2va_v1_bf16.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=loras%2Fpika_h3_flex_fl2va_v1_bf16.safetensors"
+```
+
+**Ref2VA 对应的 Pika 加速 LoRA**
+
+```bash
+mkdir -p /tmp/tela-h3-runtime/models/loras && \
+wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
+  --progress=bar:force:noscroll \
+  --header="X-Aliyun-Region-Id: ${MODELSCOPE_DOWNLOAD_INTRA_CLOUD_REGION:-${INTRA_CLOUD_ACCELERATION_REGION:-cn-hangzhou}}" \
+  --output-document="/tmp/tela-h3-runtime/models/loras/pika_h3_flex_ref2va_v1_bf16.safetensors" \
+  "https://modelscope.cn/api/v1/models/Comfy-Org/MiniMax-H3/repo?Revision=master&FilePath=loras%2Fpika_h3_flex_ref2va_v1_bf16.safetensors"
+```
+
+上面的地域默认值适用于本次杭州 DSW，其他地域应按实例配置调整。正式启动时，`bootstrap.py` 按文件存在状态复用已有模型，缺失模型才下载，并按预期字节数确认新下载完整。CPU 实例使用这组命令下载，启动页面的脚本会先检查 GPU。
+
+## 6. 已验证的经验
+
+| 遇到的问题 | 原因与处理 |
+|---|---|
+| ModelScope 下载慢 | 请求缺少地域头时曾走公网 CDN。加入 `X-Aliyun-Region-Id: cn-hangzhou` 后，同一文件实测从约 **0.9 MB/s** 提升到 **18.2 MB/s**。速度随实例和时段变化。 |
+| Tela 安装包下载慢 | GitHub 直连曾遇到慢速、SSL 和超时，代理曾测得约 **0.4 MB/s**。服务器缺包时可从本地 `代码/resource/` 上传一次。 |
+| 已有安装包，启动器仍从 GitHub 获取 | 检查服务器路径是否在第 2 节的查找范围，或设置 `TELA_ASSET_PATH`。日志出现 SHA-256 不匹配时，核对已有包的版本与完整性。 |
+| curl 一直显示 `0%` | 下载不足 1% 时取整。第 3 节提供全部权重的总进度，第 5 节提供单个文件的 Wget 进度条。 |
+| 终端出现 `>` 等待补充输入 | 先按 Ctrl+C 回到正常命令提示符，再复制完整代码块执行。 |
+| CPU 下载后切回 GPU | 两个实例的 `/tmp` 是否共享尚未确认，切换后先检查文件。 |
+| 想节省 GPU 使用时间 | 先用 CPU 处理下载，确认文件可用后再进行 GPU 推理测试。 |
+| 旧版生成返回 504 | 同步请求等待生成完成时，DSW 网关先关闭连接。实例上一次横屏 480P 测试仍生成了 864×480、3.04 秒的 MP4，后台记录生成耗时约 101.8 秒，返回结果时因连接已断报 `BrokenPipeError`。遇到该现象，先查 Studio 日志和临时输出目录，再决定是否重试。 |
+
+此前 GPU 实例中的八个权重已全部下载并通过 SHA-256 校验，共 **81,618,574,480 字节**。切换实例后需重新确认临时目录中的文件。
+
+DSW `dsw-2467243`（NVIDIA A10）复用临时盘权重和 Python 环境重启 Studio。新版云端默认横屏 480P、约 3 秒、自动显存预算，已检查横竖 1080P 选项及自定义宽高控件。1080P 成片仍待 GPU 实测。
+
+| 横屏 480P 文生实测 | 冷启动总耗时（含加载） | 采样 | 成片 |
+|---|---:|---:|---|
+| 新版默认 6GB | 103.4 秒 | 31.1 秒 | 864×480、73 帧、3.04 秒 |
+| 此前 16GB | 102.4 秒 | 25.1 秒 | 864×480、73 帧、3.04 秒 |
+
+两次均使用 FL2VA INT8、Pika 和 Spark。6GB 实测成功预览，视频位于 `/tmp/tela-h3-runtime/output/h3_6b1bf9a82f16c448.mp4`。此前 16GB 实测也验证了刷新同一标签后恢复任务，待命和生成结束时整卡显存快照分别约 0.2 GiB、15.5 GiB，总量为 22.5 GiB。
+
+## DSW A10 部署验证
+
+- 2026-12-05 在 `dsw-2469176` 启动新版 Studio。杭州 OSS 内网八路下载并校验 8 个权重，合计 81,618,574,480 字节，用时 431.7 秒。权重在 `/tmp/tela-h3-runtime/models/`。
+- 文生 API 使用 Pika 8 步和 6GB 预算，H.264 成片 864×480、3.000 秒、72 帧。提交到成片约 173 秒，Tela 渲染 114.3 秒，其中采样 41.8 秒。验证了模型列表、Bearer 鉴权、排队取消和 MP4 Range 下载。长片和续片仍需 GPU 实测。
+- Notebook 页面入口在实例地址下的 `/proxy/7860/`。无 DSW 登录会话时，即使提供 Studio API Key，网关也会返回 302。实例内调用 Base URL 为 `http://127.0.0.1:7860/v1`。本次 API Key 保存于 `/tmp/tela-h3-runtime/studio-api.key`，权限为 600。启动日志和测试日志在同一运行目录的 `logs/`。
+- 2026-12-05 验证任务计时和内存面板。A10 默认六步和 6GB 预算生成 864×480、73 帧、3.04 秒视频，冷启动总耗时 167 秒，Tela 渲染 103.3 秒。刷新页面后计时继续更新，完成后冻结。生成期间观测到系统内存 18.6 / 28.0 GiB。

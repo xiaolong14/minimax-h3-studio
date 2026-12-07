@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151413">
+  <title>MiniMax H3 Studio</title>
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="studio.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a href="#create" class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>MiniMax H3 Studio</a>
+    <div class="top-actions">
+      <div class="connection" title="推理服务状态"><i id="healthDot" class="dot"></i><span id="healthLabel">正在连接</span></div>
+      <button id="openApiConfig" class="theme-btn" type="button">API 接入</button>
+      <button id="themeButton" class="theme-btn" type="button">浅色</button>
+    </div>
+  </header>
+  <div class="workspace">
+    <nav class="nav" aria-label="工作台">
+      <a href="#create" data-nav="create"><span class="nav-icon" aria-hidden="true">＋</span>创作</a>
+      <a href="#tasks" data-nav="tasks"><span class="nav-icon" aria-hidden="true">≡</span>任务<span id="taskBadge" class="count" hidden></span></a>
+      <a href="#works" data-nav="works"><span class="nav-icon" aria-hidden="true">▤</span>作品库</a>
+    </nav>
+    <main>
+      <section id="view-create" class="view" aria-labelledby="createTitle">
+        <div class="page-head"><h1 id="createTitle" tabindex="-1">创作</h1><a id="createQueue" class="quiet" href="#tasks">查看任务</a></div>
+        <div id="draftNotice" class="draft-banner" hidden>
+          <div><strong id="draftNoticeTitle"></strong><p id="draftNoticeText"></p></div>
+          <button id="restoreDraft" class="quiet" type="button" hidden>恢复之前的草稿</button>
+        </div>
+        <div class="create-grid">
+          <form id="renderForm" class="composer panel">
+            <div class="mode-tabs" role="tablist" aria-label="生成方式">
+              <button class="mode-tab" type="button" role="tab" aria-selected="true" data-mode="text">文生视频</button>
+              <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="image">首尾帧图生</button>
+              <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="references">多参考生成</button>
+            </div>
+            <p id="modeHint" class="mode-hint">用文字描述动作、镜头、环境和声音。该模式使用 FL2VA 模型。</p>
+            <div class="label-row"><label for="prompt">提示词</label><span>中文或 English</span></div>
+            <textarea id="prompt" required maxlength="12000" placeholder="描述镜头里的场景、动作和声音。例如：沿海列车驶过晨雾，镜头低位跟拍，海浪与车轮声渐近。"></textarea>
+
+            <div id="imageUploadArea" class="upload-area" hidden>
+              <div class="label-row"><span>关键帧图片</span><span>至少选一帧 · 单张 ≤ 20 MiB</span></div>
+              <div class="upload-grid">
+                <div>
+                  <label class="uploadbox"><span><strong class="upload-title">首帧图片</strong><span class="upload-sub">开场画面</span></span><span class="upload-icon" aria-hidden="true">＋</span><input type="file" data-slot="first" accept=".png,.jpg,.jpeg,.webp,.bmp" aria-label="上传首帧图片"></label>
+                  <div id="firstFiles" class="file-list"></div>
+                </div>
+                <div>
+                  <label class="uploadbox"><span><strong class="upload-title">尾帧图片</strong><span class="upload-sub">结束画面</span></span><span class="upload-icon" aria-hidden="true">＋</span><input type="file" data-slot="last" accept=".png,.jpg,.jpeg,.webp,.bmp" aria-label="上传尾帧图片"></label>
+                  <div id="lastFiles" class="file-list"></div>
+                  <button id="reuseFirstFrame" class="reuse-frame" type="button" hidden>将首帧设为尾帧</button>
+                </div>
+              </div>
+            </div>
+            <div id="referenceUploadArea" class="upload-area" hidden>
+              <div class="label-row"><span>参考素材</span><span>至少一张图片或一段视频 · 单文件 ≤ 20 MiB</span></div>
+              <div class="upload-grid references">
+                <label class="uploadbox"><span><strong class="upload-title">参考图片</strong><span class="upload-sub">最多 9 张</span></span><span class="upload-icon" aria-hidden="true">＋</span><input type="file" data-slot="references" data-kind="image" accept=".png,.jpg,.jpeg,.webp,.bmp" multiple aria-label="上传参考图片"></label>
+                <label class="uploadbox"><span><strong class="upload-title">引导视频</strong><span class="upload-sub">最多 16 段</span></span><span class="upload-icon" aria-hidden="true">＋</span><input type="file" data-slot="references" data-kind="video" accept=".mp4,.mov,.mkv,.webm,.avi" multiple aria-label="上传引导视频"></label>
+                <label class="uploadbox"><span><strong class="upload-title">外部音频</strong><span class="upload-sub">最多 4 条</span></span><span class="upload-icon" aria-hidden="true">＋</span><input type="file" data-slot="references" data-kind="audio" accept=".wav,.mp3,.flac,.ogg,.m4a" multiple aria-label="上传外部音频"></label>
+              </div>
+              <div id="referenceFiles" class="file-list"></div>
+              <p id="audioTrackHint" class="status"></p>
+            </div>
+
+            <div class="field-grid output-settings">
+              <div class="field"><label for="size">输出画幅</label><select id="size">
+                <optgroup label="480P · 标清">
+                  <option value="864x480" selected>横屏 · 480P 标清 · 864×480</option>
+                  <option value="480x864">竖屏 · 480P 标清 · 480×864</option>
+                </optgroup>
+                <optgroup label="720P · 高清档">
+                  <option value="1280x704">横屏 · 720P 档 · 1280×704</option>
+                  <option value="736x1312">竖屏 · 720P 档 · 736×1312</option>
+                </optgroup>
+                <optgroup label="1080P · 全高清档">
+                  <option value="1920x1088">横屏 · 1080P 档 · 1920×1088</option>
+                  <option value="1088x1920">竖屏 · 1080P 档 · 1088×1920</option>
+                </optgroup>
+                <optgroup label="其他比例">
+                  <option value="512x512">方形 · 1:1 · 512×512</option>
+                  <option value="640x480">横屏 · 4:3 · 640×480</option>
+                  <option value="480x640">竖屏 · 3:4 · 480×640</option>
+                  <option value="896x384">超宽 · 21:9 · 896×384</option>
+                </optgroup>
+                <option value="custom">自定义宽高</option>
+              </select></div>
+              <div class="field"><label for="duration">片段时长</label><select id="duration"><option value="73" data-seconds="3.04" selected>约 3 秒 · 73 帧</option><option value="124" data-seconds="5.17">约 5 秒 · 124 帧</option><option value="209" data-seconds="8.71">约 9 秒 · 209 帧</option><option value="243" data-seconds="10.13">约 10 秒 · 243 帧</option><option value="362" data-seconds="15.08">约 15 秒 · 362 帧</option></select></div>
+              <div class="field"><label for="quality">生成质量</label><select id="quality"><option value="default" selected>默认 · 6 步</option><option value="high">高质量 · 8 步</option></select></div>
+            </div>
+            <div id="customSize" class="field-grid custom-size" hidden>
+              <div class="field"><label for="outputWidth">宽度（像素）</label><input id="outputWidth" type="number" step="any" inputmode="numeric" aria-describedby="sizeHelp"></div>
+              <div class="field"><label for="outputHeight">高度（像素）</label><input id="outputHeight" type="number" step="any" inputmode="numeric" aria-describedby="sizeHelp"></div>
+              <p id="sizeHelp" class="size-help">宽高均为 32 的倍数，总像素数最多 2,088,960。</p>
+            </div>
+            <details id="advanced" class="advanced">
+              <summary>高级设置 <span id="advancedSummary">自动 · 生成声音</span></summary>
+              <div class="field-grid advanced-fields">
+              <div class="field"><label for="seed">随机种子 · -1 随机</label><input id="seed" type="number" value="-1" min="-1" max="4294967295"></div>
+              <div class="field"><label for="vramBudget">推理显存预算</label><select id="vramBudget"><option value="16gb">16GB · 24GB 显卡</option><option value="12gb">12GB · 节省显存</option><option value="8gb">8GB · 低显存</option><option value="6gb">6GB · 最低预算</option><option value="auto" selected>自动 · 按显卡规划</option></select></div>
+              </div>
+            <div class="field-grid audio-controls">
+              <div class="field"><label for="audio">输出声音</label><select id="audio"><option value="generate">生成声音</option><option value="forced" disabled>沿用输入音轨</option><option value="none">静音</option></select></div>
+              <div id="sourceAudioArea">
+                <label class="uploadbox audio-upload"><span><strong class="upload-title">输入音频</strong><span class="upload-sub">可选 · ≤ 20 MiB</span></span><span class="upload-icon" aria-hidden="true">＋</span><input type="file" data-slot="sourceAudio" accept=".wav,.mp3,.flac,.ogg,.m4a" aria-label="上传输入音频"></label>
+                <div id="sourceAudioFiles" class="file-list"></div>
+              </div>
+            </div>
+            <div class="accel-bar"><label class="spark-toggle"><input id="spark" type="checkbox" checked> Spark 稀疏注意力</label></div>
+            </details>
+            <div class="submit-row">
+              <p id="formStatus" class="status" role="status"></p>
+              <button id="submitBtn" class="primary submit" type="submit"><span aria-hidden="true">▶</span> 开始生成</button>
+            </div>
+          </form>
+
+          <aside class="create-side" aria-label="作品预览">
+            <div class="screen">
+              <div id="createScreen"></div>
+            </div>
+            <div class="section-head"><h2>最近作品</h2><a class="quiet" href="#works">查看全部</a></div>
+            <div id="recentWorks" class="filmstrip"></div>
+          </aside>
+        </div>
+      </section>
+      <section id="view-tasks" class="view" aria-labelledby="tasksTitle" hidden>
+        <div class="page-head"><h1 id="tasksTitle" tabindex="-1">任务</h1><a class="primary" href="#create">＋ 新建生成</a></div>
+        <div class="tasks-grid">
+          <div>
+            <section id="nowShowing" class="stage panel" aria-label="当前任务"></section>
+            <section class="task-list panel" aria-label="任务列表">
+              <div class="section-head">
+                <h2>任务列表</h2>
+                <div class="segmented" aria-label="切换任务列表">
+                  <button id="activeTasks" type="button" aria-pressed="true">排队</button>
+                  <button id="taskHistory" type="button" aria-pressed="false">历史</button>
+                </div>
+              </div>
+              <div id="taskRows"></div>
+              <div class="pagination"><button class="quiet" id="taskPrev" type="button" hidden>上一页</button><button class="quiet" id="taskNext" type="button" hidden>下一页</button></div>
+            </section>
+          </div>
+          <aside class="panel resource-panel">
+            <div class="section-head"><h2>运行状态</h2></div>
+          <div class="runtime">
+            <div class="runtime-line"><strong id="runtimeState">正在连接页面服务</strong><span id="renderCount">0 次生成</span></div>
+            <div id="gpuName" class="gpu">正在读取 GPU 信息</div>
+            <div class="meter-label"><span>显存占用</span><span id="vramPercent">—</span></div>
+            <div class="meter"><div id="vramMeter" class="meter-fill"></div></div>
+            <div class="meter-values"><span id="vramUsed">— GiB 已用</span><span id="vramTotal">— GiB 总量</span></div>
+            <div class="meter-label ram-label"><span id="ramLabel">内存占用</span><span id="ramPercent">—</span></div>
+            <div class="meter"><div id="ramMeter" class="meter-fill"></div></div>
+            <div class="meter-values"><span id="ramUsed">暂无数据</span><span id="ramTotal"></span></div>
+            <div class="disk-line"><span>模型状态</span><strong id="modelState">按需加载</strong></div>
+            <div class="disk-line"><span>模型与缓存位置</span><strong id="dataPath">检查临时盘中</strong></div>
+            <div class="disk-line"><span>临时盘可用</span><strong id="diskFree">—</strong></div>
+            <button id="freeBtn" class="free-btn" type="button">释放 Tela 占用的显存</button>
+          </div>
+
+          </aside>
+        </div>
+      </section>
+      <section id="view-works" class="view" aria-labelledby="worksTitle" hidden>
+        <div class="page-head"><h1 id="worksTitle" tabindex="-1">作品库</h1><span class="storage-note">临时存储</span></div>
+        <div class="library-toolbar">
+          <input type="search" id="workSearch" maxlength="120" aria-label="搜索作品" placeholder="搜索提示词或任务编号">
+          <select id="workMode" aria-label="生成方式"><option value="">全部模式</option><option value="text">文生视频</option><option value="image">首尾帧图生</option><option value="references">多参考生成</option></select>
+          <select id="workOrder" aria-label="排序"><option value="desc">最新生成</option><option value="asc">最早生成</option></select>
+          <button id="downloadBatch" class="quiet" type="button" disabled>批量下载</button>
+          <button id="clearSelection" class="subtle" type="button" hidden>清空选择</button>
+        </div>
+        <div id="worksGrid" class="works-grid"></div>
+        <div class="pagination"><button class="quiet" id="workPrev" type="button" hidden>上一页</button><button class="quiet" id="workNext" type="button" hidden>下一页</button></div>
+      </section>
+      <section id="view-detail" class="view" aria-labelledby="detailTitle" hidden>
+        <div class="page-head"><h1 id="detailTitle" tabindex="-1">作品详情</h1><a class="quiet" href="#works">返回作品库</a></div>
+        <div id="workDetail"></div>
+        <div class="section-head detail-strip-title"><h2>最近作品</h2></div>
+        <div id="detailStrip" class="filmstrip"></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="apiConfig" class="panel api-dialog" aria-labelledby="apiConfigTitle">
+    <div class="panel-head">
+      <h2 id="apiConfigTitle">API 接入</h2>
+      <form method="dialog"><button class="theme-btn" type="submit">关闭</button></form>
+    </div>
+    <div class="api-body">
+      <div>
+        <span class="api-label">API 地址</span>
+        <div id="apiBaseUrl" class="api-address"></div>
+      </div>
+      <div>
+        <label class="api-label" for="apiAccessKey">Key</label>
+        <input id="apiAccessKey" class="api-input" type="password" autocomplete="off" spellcheck="false" readonly aria-describedby="apiConfigStatus">
+      </div>
+      <button id="regenerateApiKey" class="quiet" type="button" disabled>随机重新生成 Key</button>
+      <div>
+        <label class="api-label" for="apiCookies">当前网页 Cookies</label>
+        <input id="apiCookies" class="api-input" type="password" autocomplete="off" spellcheck="false" readonly aria-describedby="apiCookieHelp">
+        <span id="apiCookieHelp" class="status">从当前页面请求自动读取，包含 HttpOnly Cookie。关闭面板后会清空。客户端需单独发送 Cookie 请求头。</span>
+      </div>
+      <div>
+        <span class="api-label">模型 ID 列表</span>
+        <ul id="apiModels" class="api-models"></ul>
+      </div>
+      <div class="api-copy-actions">
+        <button id="copyApiKey" class="theme-btn api-entry" type="button" disabled>复制 Key 格式</button>
+        <button id="copyApiCookies" class="theme-btn api-entry" type="button" disabled>复制 Key + Cookies 格式</button>
+      </div>
+      <p id="apiConfigStatus" class="status" role="status"></p>
+      <textarea id="apiCopyFallback" class="api-fallback" aria-label="手动复制 API 配置" readonly hidden></textarea>
+    </div>
+  </dialog>
+  <dialog id="confirmReuse" class="panel small-dialog" aria-labelledby="confirmReuseTitle">
+    <form method="dialog">
+      <h2 id="confirmReuseTitle">载入这条生成记录？</h2>
+      <p>当前草稿会暂存，可从创作页恢复。</p>
+      <div class="dialog-actions"><button value="cancel" class="quiet" autofocus>继续当前草稿</button><button value="reuse" class="primary">暂存并复用</button></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status"></div>
+</body>
+</html>

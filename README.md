@@ -1,0 +1,208 @@
+# Tela × MiniMax H3 部署说明
+
+支持文生视频、首尾帧图生视频和图像、视频、音频混合参考。Studio 默认使用「暗色放映室」，可切换浅色。使用 H3 INT8、Pika LoRA 和 Tela Spark 稀疏注意力。
+
+默认生成 **横屏 480P（864×480）、约 3 秒（73 帧）、自动显存预算**。三种模式均可选横竖 480P、720P、原生 1080P 档、常用比例及自定义尺寸。点击生成时才加载模型。
+
+## 目录结构
+
+```text
+06-配套资产/
+├── README.md                # 项目说明、共用功能与 API 接入
+├── 代码/                    # 部署到服务器的配套文件
+│   ├── start.sh
+│   ├── bootstrap.py
+│   ├── server.py
+│   ├── index.html
+│   ├── studio.css
+│   ├── studio.js
+│   ├── video_api.py
+│   ├── video_jobs.py
+│   └── resource/            # 本地备用的 Tela Linux 预编译包
+├── 文档/
+│   ├── DSW部署.md
+│   └── 仙宫云部署.md
+└── 素材/
+    └── 仙宫云/              # 镜像封面与图标
+```
+
+## 环境部署
+
+两个环境共用 `代码/` 目录中的配套文件，按所用平台选择对应文档。
+
+本版使用官方 **Tela v0.5.1 Linux x86_64 预编译包**。本地 `代码/resource/` 仅存放备用压缩包，解压与运行都在 GPU 服务器上完成。服务器已有同版本 Tela 或 SHA-256 匹配的安装包时，只同步变更的 Studio 文件。下载目录与查找顺序见下方两份部署文档。
+
+模型权重启动时按文件是否存在来复用，不对已有权重做 SHA-256 全量校验。缺少的权重会下载，下载文件达到 ModelScope 记录的完整大小后才会启动 Studio；不完整下载会报错停止。
+
+| 环境 | 部署文档 | 特点 |
+|---|---|---|
+| 阿里云 DSW | [DSW部署.md](文档/DSW部署.md) | 运行目录在 `/tmp`，支持 ModelScope 内网下载 |
+| 仙宫云 | [仙宫云部署.md](文档/仙宫云部署.md) | 应用与模型在 `/root/tela-h3`，支持镜像部署与开机自启 |
+
+## 共用功能
+
+### 创作、任务与作品复用
+
+- **创作**支持连续提交。生成期间可编辑下一条，或转到作品库播放和下载先前的成片。
+- **任务**查看排队、加载、生成和停止状态。运行时显示已耗时、当前阶段计时、目标片长、显存和内存。可取消单条排队任务、停止运行中的任务，或从任务历史复用失败任务的设置。
+- **作品库**可搜索提示词或任务编号，按生成模式筛选，并下载单条 MP4 或最多 12 条作品的 ZIP。网页生成和 API Key 创建的任务都会显示在这里，卡片与详情会标出来源。
+- **作品详情 → 复用参数和素材**把提示词、模式、尺寸、帧数、种子、质量、显存预算、Spark、输出声音及原有上传素材带回创作页。多参考素材按提交顺序显示 `顺序 1`、`顺序 2`，并同时标出 `Picture N`、`Video N` 或外部音频编号。素材保留原有槽位与顺序，编辑后提交会生成独立的新作品，原记录及成片保留。当前标签页有未提交的修改时，可暂存后复用，也可恢复之前的草稿。
+- 任务记录还在时，已失效的素材会被标出，剩余参数和素材仍可复用。DSW 的记录、原素材和成片都位于 `/tmp/tela-h3-runtime/`，清空临时盘后需重新上传素材和生成视频。
+
+### 画幅与自定义尺寸
+
+| 档位 | 横屏 | 竖屏 |
+|---|---|---|
+| 480P | 864×480（默认） | 480×864 |
+| 720P 档 | 1280×704 | 736×1312 |
+| 原生 1080P 档 | 1920×1088 | 1088×1920 |
+
+常用比例另有 1:1（512×512）、4:3（640×480）、3:4（480×640）及 21:9（896×384）。选「自定义」可输入宽高，例如 1024×1024。宽高都须为正的 32 倍数，总像素数上限为 2,088,960。1080P 档使用对齐后的实际尺寸直接推理。[Tela 尺寸规则](https://github.com/sfumato-ai/tela/blob/v0.4.3/native/apps/h3/serve.cpp#L195-L197)
+
+### 显存预算与释放
+
+| 选项 | 使用方式 |
+|---|---|
+| 自动（默认） | Tela 按显卡与可用显存规划 |
+| 6GB | 最低预算，更多权重通过主机内存搬运 |
+| 8GB / 12GB / 16GB | 提高预算可让更多权重常驻 GPU，实际占用和耗时以实测为准 |
+| 自动 | 交给 Tela 按当前显卡和可用显存规划，可能常驻更多权重 |
+
+低显存预算传给 `tela serve --vram-budget ...`。它依靠分块驻留、锁页主机内存和按阶段换入/换出，不会把约 19.5 GiB 的 INT8 权重文件变小。官方在 RTX 4090 上用 6GB 预算演示了约 3～5 秒的 Ref2VA 案例，报告峰值约 5.4～6.0 GiB；这不是当前 A10 的实测，也不代表任意模式、720P、15 秒都能保持该峰值。[官方案例](https://github.com/sfumato-ai/tela/tree/v0.4.3#1--character-swap-from-21-gb-down-to-6-gb-vram-ref2va) · [内存流式加载机制](https://github.com/sfumato-ai/tela/blob/v0.4.3/docs/tricks.md#1-memory-pcie-vmm--streaming-16-tricks)
+
+旧版启动时调用 `ensure_mode("text", True)`，没有设置显存预算，导致页面刚打开就按 `auto` 加载 FL2VA；这是此前截图中高占用的已知代码原因。新版页面空闲启动不加载权重，点击“释放 Tela 占用的显存”会停止 Tela 推理进程，卸载其 CUDA 上下文与模型；下一次生成重新加载，会增加等待时间。整张显卡上的其他进程仍可能占用显存。
+
+任务页的「运行状态」每 5 秒更新显存与内存用量，显示当前已用 GiB、总量和百分比。显存统计整张显卡。内存优先显示容器限额及扣除非活跃文件缓存后的用量。没有读到更小的容器限额时，显示 Linux 系统内存用量（总量减去可用内存）。
+
+### 后台生成与刷新恢复
+
+点击生成后，页面显示排队、加载或生成状态，并列出目标视频时长。从开始加载起，任务耗时每秒更新，完成、失败或停止后显示总耗时。Tela 在整段生成后写出视频，成片时长由浏览器读取。刷新同一标签页可以继续查看任务和计时。
+
+任务写入运行目录的 `jobs.sqlite3`。重启且临时盘仍在时，排队任务继续执行，已完成的记录和成片仍可查询。重启前被中断的执行任务会标记失败。
+
+生成时点击「停止生成」即可取消。排队任务直接取消。正在加载或生成的任务会结束本次 Tela 推理进程并清理未完成的视频，下一条任务按需加载模型。已经完成的成片可继续播放。
+
+接口调用方用 `POST /api/render` 提交任务，收到 `202 Accepted` 和 `job_id` 后，轮询 `GET /api/jobs/<job_id>`。调用 `DELETE /api/jobs/<job_id>` 可停止任务，在 `cancelling` 时继续查询，直到 `cancelled`。
+
+### 图生与多参考
+
+- **图生 FL2VA** 的首帧、尾帧可以分别上传，只用其中一帧也可以生成。首尾用同一张图可以做循环。文生和图生都可另加一条外部音频。
+- **多参考 Ref2VA** 可同时添加最多 9 张图片、16 段引导视频和 4 条外部音频，至少提供一张图或一段视频。图片、视频按各自的上传顺序编号，例如 `<Picture 1>` 和 `<Video 2>`。生成声音时，带原声的参考视频还可通过 `<Audio 1>`、`<Audio 2>` 等引用。上传的素材单个最多 20 MiB，保存在运行目录的 `input/` 下。[Tela 多参考视频示例](https://github.com/sfumato-ai/tela/blob/v0.5.1/README.md#2--multi-reference-videos-video-1k)
+- **多条外部音频**在生成前编码为临时 RefMod，一起参与生成。每条最多取前 30 秒。RefMod 不分配 `<Audio N>` 提示词编号。多条音频会增加预编码和模型重新加载的时间。[Tela RefMod 文档](https://github.com/sfumato-ai/tela/blob/v0.5.1/docs/cli.md#reusable-latent-modules-tela-refmod--refmod)
+- **输出声音**默认由模型生成，也可静音。选「沿用输入音轨」时，多段视频须另传外部音频。网页默认使用第一条外部音频，API 可通过 `source_audio` 指定。其他外部音频仍作为生成参考。单段视频未提供外部音频时可沿用该视频原声。
+
+## 接入 OpenAI / Sora 视频 API
+
+第三方软件选择支持自定义模型的 **OpenAI/Sora 视频渠道**。Base URL 填 Studio 的 HTTPS 入口加 `/v1`，保留平台代理的路径前缀。如果客户端自动补 `/v1`，只填写入口。API Key 填启动时设置的值，模型从下表选择。
+
+| 模型 ID | 输入 |
+|---|---|
+| `minimax-h3-t2v` | 文生视频，提供 `prompt`。 |
+| `minimax-h3-i2v` | 图生视频，提供 `input_reference` 首帧、`last_frame` 尾帧，或两者一起传。 |
+| `minimax-h3-r2v` | 多参考生成，`references` 传文件 ID 数组，最多 9 张图、16 段引导视频、4 条外部音频。至少有一张图或一段引导视频。 |
+
+省略 `model` 时，Studio 按输入素材选择模型。
+
+### 启用接口
+
+Studio 首次启动时会自动初始化 API Key，默认值为 `sky-defaultjshdakl23456`。Key 保存在实例数据目录的 `.tela-video-api-key.json` 中，并设为仅 root 可读写。Studio 接口面板可随机生成新 Key。新 Key 会立即使旧 Key 失效，之后重启仍会沿用新值。仙宫云镜像部署到新实例时会检测 `XGC_INSTANCE_ID`，并重新初始化为默认 Key。
+
+调用 `/v1` 时发送 `Authorization: Bearer <密钥>`。对外接入时可由 HTTPS 网关发布 `/v1/`，Studio 页面及其原有 `/api/` 接口应留在原有的平台鉴权或私有入口后。
+
+### 在 Studio 复制接入配置
+
+打开右上角「API 接入」，面板会显示当前页面对应的 API 地址（含平台代理前缀）、实例 Key、当前网页请求携带的完整 Cookie 头和模型 ID。Cookie 在服务器内存中随请求读取后直接返回，不写入文件或日志，关闭面板会从页面清空。此方式可取得 HttpOnly Cookie。直连仙宫云公网端口时实测仅凭 Bearer Key 即可读取模型列表，不需要 Cookie。只有目标代理另外要求登录态时，客户端才需要发送 `Cookie: <cookies>`。
+
+需要更换 Key 时，点击「随机重新生成 Key」并确认。旧 Key 随即失效。Studio 页面没有账号登录时，能够访问实例页面的人都能读取或重置该实例 Key，镜像部署后请及时轮换。
+
+用 OpenAI Python SDK 提交、轮询并保存 MP4。将下面整块命令放在调用端的 Bash 终端执行，需要已安装 `openai`。
+
+```bash
+(
+  set -e
+  read -rp 'Studio Base URL（以 /v1 结尾）：' OPENAI_BASE_URL
+  read -rsp 'Studio API Key：' OPENAI_API_KEY
+  printf '\n'
+  export OPENAI_BASE_URL OPENAI_API_KEY
+  python3 - <<'PY'
+import time
+import uuid
+from pathlib import Path
+from openai import OpenAI
+
+client = OpenAI()
+job = client.videos.create(
+    model="minimax-h3-t2v", prompt="一只橘猫坐在窗边，镜头缓慢拉近。",
+    size="864x480", seconds="3",
+    extra_body={"quality": "default"},
+    extra_headers={"Idempotency-Key": str(uuid.uuid4())},
+)
+print(f"视频 ID：{job.id}", flush=True)
+deadline = time.monotonic() + 7200
+while job.status in {"queued", "in_progress"} and time.monotonic() < deadline:
+    print(job.status, job.progress, flush=True)
+    time.sleep(5)
+    job = client.videos.retrieve(job.id)
+if job.status != "completed":
+    raise SystemExit(f"{job.id}: {job.status} {job.error or ''}")
+target = Path(f"{job.id}.mp4")
+with client.videos.with_streaming_response.download_content(job.id) as response:
+    response.stream_to_file(target)
+print(target.resolve())
+PY
+)
+```
+
+在调用端取消单个任务。运行中的任务可能先返回 `in_progress`，停止后查询会得到 `failed` 和 `error.code=cancelled`。
+
+```bash
+(
+  set -e
+  read -rp 'Studio Base URL（以 /v1 结尾）：' STUDIO_URL
+  read -rsp 'Studio API Key：' STUDIO_KEY
+  printf '\n'
+  read -rp '要取消的 video_ ID：' VIDEO_ID
+  curl --fail-with-body -sS -X POST -H "Authorization: Bearer $STUDIO_KEY" \
+    "${STUDIO_URL%/}/videos/$VIDEO_ID/cancel"
+  printf '\n'
+)
+```
+
+### 接口一览
+
+以下路径相对于以 `/v1` 结尾的 Base URL。
+
+| 方法和路径 | 行为 |
+|---|---|
+| `GET /models` | 列出上表的三个 H3 模型。 |
+| `POST /files` | 表单上传图片、视频或音频到 `file` 字段，`purpose` 填 `user_data` 或 `vision`。返回可复用的文件 ID。 |
+| `POST /videos` | 提交文生、图生或多参考任务，立即返回 `VideoResource`。支持 JSON 和 multipart。 |
+| `GET /videos` | 查询任务，可传 `limit=0–100`、`order=asc` 或 `order=desc`、`after=video_...`。从上一页的 `last_id` 继续。 |
+| `GET /videos/{id}` | 查询元数据。 |
+| `GET /videos/{id}/content` | 直接下载 MP4，支持 Range 和 HEAD。加 `variant=thumbnail` 或 `variant=spritesheet` 下载 WebP。 |
+| `POST /videos/{id}/cancel` | 取消排队或执行中的任务，保留可查询的记录。 |
+| `DELETE /videos/{id}` | 取消未结束的任务，删除成片，对列表和查询隐藏该记录。源片仍被队列引用时返回 409。 |
+| `POST /videos/{id}/remix` | 传 `{"prompt":"..."}`，使用 Ref2VA 按原片引导重新生成。 |
+| `POST /videos/edits` | 传 `video: {"id":"video_..."}` 和 `prompt`，或表单上传 `video` 文件。用 Ref2VA 按原片引导重新生成。 |
+| `POST /videos/extensions` | 传 `video`、`prompt`、`seconds`。提取原片尾帧，用 FL2VA 生成后续片段，再拼接。新增时长为 3–20 的整数秒，默认 3 秒。返回 `seconds` 为总时长。源片限 0.5–120 秒，上传限 20 MiB。 |
+| `POST /videos/characters` | 当前 H3 后端没有角色注册能力，返回 501。 |
+
+- 创建时 `prompt` 必填，最多 32,000 字符。`seconds` 接受 **3–15 的整数**或其字符串，默认 3 秒，响应统一为字符串。
+- `size` 用 `宽x高`，接受正偶数宽高。默认 `864x480`，也可传 `768x768`、`1280x720`、`1920x1080` 等。推理宽高向上对齐到 32 的倍数，对齐后像素总数最多 2,088,960，成片使用请求尺寸。
+- `input_reference` 和 `last_frame` 可直接在表单上传图片，也可传 `{"file_id":"file-..."}` 或 `{"image_url":"..."}`。图片 URL 支持公网链接和 Base64 data URL。单个上传文件限 20 MiB。`references` 使用 `POST /v1/files` 或 Studio 页面上传得到的文件 ID，multipart 可将数组写成 JSON 字符串。OpenAI Python SDK 2.31 可以把首帧文件直接传给 `input_reference`，对象和扩展字段通过 `extra_body` 或 JSON 请求发送。
+- 可选 `vram_budget=auto/6gb/8gb/12gb/16gb`、`audio=generate/forced/none`、`seed` 和 `spark`。省略 `vram_budget` 时按显卡自动规划。文生或图生用 `source_audio` 引用音频文件 ID。多参考将外部音频和视觉素材一起放进 `references`。如需指定成片音轨，填写 `audio=forced` 和对应的 `source_audio` 文件 ID。两处填写同一文件只计一次。
+- `quality` 可填 `default`（6 步，省略时使用）或 `high`（8 步）。三种模型、编辑、重混和续片均可选。8 步会增加采样耗时，画质差异以同提示词、同种子的实测为准。
+- 状态为 `queued`、`in_progress`、`completed`、`failed`，`progress` 是 0–100 的阶段值。运行中的取消会停止当前 Tela 推理进程，下一任务按需重新加载模型。取消排队任务立即释放名额。
+- 页面和 API 共用一个 FIFO 队列，单 GPU 同时执行一个任务。默认最多 **1,000 个未完成任务**，包括执行中的任务，可通过 `TELA_MAX_PENDING_JOBS` 调至 1–100,000。队列满返回 429 和 `queue_full`，上传处理繁忙返回 429 和 `ingest_busy`。同一逻辑提交重试时复用 `Idempotency-Key`，更改参数时换新键。
+- DSW 队列库、素材和输出存于 `/tmp/tela-h3-runtime/`。临时盘仍在时，排队记录可跨服务重启恢复，执行中断标记为 `server_restarted`。调用方按视频 ID 轮询，实例临时盘清空后记录和视频会一并消失。
+
+本地以模拟 Tela 的 HTTP 测试验证了 OpenAI SDK、1,000 个未完成任务的容量、取消、恢复、Range 下载及 FFmpeg 输出。
+
+## 代码与参考
+
+- `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载。
+- `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。
+- 文生和图生使用 FL2VA，多参考使用 Ref2VA，切换主模型时会重新加载。
+- Pika 默认使用 Tela 的六步采样配置，页面的「高质量」档改为八步。Spark 可在页面开关。
+
+[Tela v0.5.1](https://github.com/sfumato-ai/tela/releases/tag/v0.5.1) · [Tela 使用文档](https://github.com/sfumato-ai/tela/blob/v0.5.1/docs/cli.md) · [ModelScope H3 权重](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) · [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex)

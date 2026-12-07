@@ -1,0 +1,19 @@
+# 本地运行缓存与生成状态
+代码/__pycache__/
+代码/*.pyc
+**/__pycache__/
+**/*.pyc
+*.sqlite3
+*.sqlite3-*
+*.log
+*.tmp
+
+# 大型 Tela 安装包只作为本地/服务器备用资源，不进入项目仓库
+代码/resource/*.tar.gz
+代码/resource/*.tar.gz.part
+代码/resource/*.part
+
+# 本地服务运行目录或临时输出
+.tela-ui-data/
+代码/runtime/
+代码/models/
