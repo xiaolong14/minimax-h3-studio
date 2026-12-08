@@ -21,15 +21,7 @@
       </button>
 
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 40 40">
-            <circle cx="20" cy="20" r="17.5" fill="none" stroke="currentColor" stroke-opacity=".26"/>
-            <circle cx="20" cy="20" r="11" fill="none" stroke="var(--ember)" stroke-opacity=".75" stroke-dasharray="2 3"/>
-            <circle cx="20" cy="20" r="4.4" fill="var(--ember)"/>
-            <circle cx="20" cy="20" r="1.5" fill="#0a0908"/>
-            <path d="M20 2v4M20 34v4M2 20h4M34 20h4" stroke="currentColor" stroke-opacity=".45"/>
-          </svg>
-        </span>
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <span class="brand-type">
           <span class="brand-line">
             <span class="brand-name">MiniMax</span>
@@ -165,28 +157,28 @@
             </div>
             <div class="idea-grid" id="ideaGrid">
               <button class="idea-card" data-action="use-idea" data-idea="0">
-                <span class="idea-art idea-1"><i class="bi bi-arrow-up-right"></i></span>
+                <span class="idea-art"><img src="vendor/images/idea-coast.jpg" alt="铁路列车实拍" loading="lazy"><i class="bi bi-arrow-up-right"></i></span>
                 <span class="idea-info">
                   <span class="idea-tags">文生 · 横屏 · 4 秒</span>
                   <span class="idea-text">沿海列车驶过晨雾，镜头低位跟拍，海浪与车轮声渐近</span>
                 </span>
               </button>
               <button class="idea-card" data-action="use-idea" data-idea="1">
-                <span class="idea-art idea-2"><i class="bi bi-arrow-up-right"></i></span>
+                <span class="idea-art"><img src="vendor/images/idea-neon.jpg" alt="夜色霓虹街道实拍" loading="lazy"><i class="bi bi-arrow-up-right"></i></span>
                 <span class="idea-info">
                   <span class="idea-tags">文生 · 竖屏 · 5 秒</span>
                   <span class="idea-text">雨夜巷口，霓虹在积水里晃动，镜头缓慢推近一盏灯</span>
                 </span>
               </button>
               <button class="idea-card" data-action="use-idea" data-idea="2">
-                <span class="idea-art idea-3"><i class="bi bi-arrow-up-right"></i></span>
+                <span class="idea-art"><img src="vendor/images/idea-wheat.jpg" alt="逆光麦田实拍" loading="lazy"><i class="bi bi-arrow-up-right"></i></span>
                 <span class="idea-info">
                   <span class="idea-tags">首尾帧 · 横屏 · 3 秒</span>
                   <span class="idea-text">午后麦田逆光，风吹过穗尖，镜头轻轻前移</span>
                 </span>
               </button>
               <button class="idea-card" data-action="use-idea" data-idea="3">
-                <span class="idea-art idea-4"><i class="bi bi-play-fill"></i></span>
+                <span class="idea-art"><img src="vendor/images/idea-dunes.jpg" alt="沙丘日照实拍" loading="lazy"><i class="bi bi-play-fill"></i></span>
                 <span class="idea-info">
                   <span class="idea-tags">多参考 · 竖屏 · 5 秒</span>
                   <span class="idea-text">沙丘日落，旅人剪影走过脊线，风声与低频鼓点</span>
@@ -213,7 +205,6 @@
                   <i class="bi bi-collection-play"></i>参考
                 </button>
               </div>
-              <span class="composer-model"><span class="demo-dot"></span><span id="composerModel">MiniMax H3 · Text to Video</span></span>
               <button class="icon-btn" type="button" data-action="random-idea" title="随机灵感" aria-label="随机灵感">
                 <i class="bi bi-shuffle"></i>
               </button>
@@ -242,30 +233,51 @@
             <div class="option-row">
               <div class="option-group">
                 <span class="option-label">画幅</span>
-                <select id="size" class="mini-select" aria-label="输出画幅">
-                  <optgroup label="480P · 标清"><option value="864x480" selected>横屏 480P · 864×480</option><option value="480x864">竖屏 480P · 480×864</option></optgroup>
-                  <optgroup label="720P · 高清档"><option value="1280x704">横屏 720P · 1280×704</option><option value="736x1312">竖屏 720P · 736×1312</option></optgroup>
-                  <optgroup label="1080P · 全高清档"><option value="1920x1088">横屏 1080P · 1920×1088</option><option value="1088x1920">竖屏 1080P · 1088×1920</option></optgroup>
-                  <optgroup label="其他比例"><option value="512x512">方形 1:1 · 512×512</option><option value="640x480">横屏 4:3 · 640×480</option><option value="480x640">竖屏 3:4 · 480×640</option><option value="896x384">超宽 21:9 · 896×384</option></optgroup>
-                  <option value="custom">自定义宽高</option>
-                </select>
+                <div class="dropdown ui-select" data-ui-select="size">
+                  <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
+                    <span class="ui-select-value">横屏 480P · 864×480</span>
+                    <i class="bi bi-chevron-down"></i>
+                  </button>
+                  <ul class="dropdown-menu ui-select-menu"></ul>
+                  <select id="size" class="native-select" tabindex="-1" aria-label="输出画幅">
+                    <optgroup label="480P · 标清"><option value="864x480" selected>横屏 480P · 864×480</option><option value="480x864">竖屏 480P · 480×864</option></optgroup>
+                    <optgroup label="720P · 高清档"><option value="1280x704">横屏 720P · 1280×704</option><option value="736x1312">竖屏 720P · 736×1312</option></optgroup>
+                    <optgroup label="1080P · 全高清档"><option value="1920x1088">横屏 1080P · 1920×1088</option><option value="1088x1920">竖屏 1080P · 1088×1920</option></optgroup>
+                    <optgroup label="其他比例"><option value="512x512">方形 1:1 · 512×512</option><option value="640x480">横屏 4:3 · 640×480</option><option value="480x640">竖屏 3:4 · 480×640</option><option value="896x384">超宽 21:9 · 896×384</option></optgroup>
+                    <option value="custom">自定义宽高</option>
+                  </select>
+                </div>
               </div>
               <div class="option-group">
                 <span class="option-label">时长</span>
-                <select id="duration" class="mini-select" aria-label="片段时长">
-                  <option value="73" data-seconds="3.04" selected>约 3 秒 · 73 帧</option>
-                  <option value="124" data-seconds="5.17">约 5 秒 · 124 帧</option>
-                  <option value="209" data-seconds="8.71">约 9 秒 · 209 帧</option>
-                  <option value="243" data-seconds="10.13">约 10 秒 · 243 帧</option>
-                  <option value="362" data-seconds="15.08">约 15 秒 · 362 帧</option>
-                </select>
+                <div class="dropdown ui-select" data-ui-select="duration">
+                  <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
+                    <span class="ui-select-value">约 3 秒 · 73 帧</span>
+                    <i class="bi bi-chevron-down"></i>
+                  </button>
+                  <ul class="dropdown-menu ui-select-menu"></ul>
+                  <select id="duration" class="native-select" tabindex="-1" aria-label="片段时长">
+                    <option value="73" data-seconds="3.04" selected>约 3 秒 · 73 帧</option>
+                    <option value="124" data-seconds="5.17">约 5 秒 · 124 帧</option>
+                    <option value="209" data-seconds="8.71">约 9 秒 · 209 帧</option>
+                    <option value="243" data-seconds="10.13">约 10 秒 · 243 帧</option>
+                    <option value="362" data-seconds="15.08">约 15 秒 · 362 帧</option>
+                  </select>
+                </div>
               </div>
               <div class="option-group">
                 <span class="option-label">质量</span>
-                <select id="quality" class="mini-select" aria-label="生成质量">
-                  <option value="default" selected>默认 · 6 步</option>
-                  <option value="high">高质量 · 8 步</option>
-                </select>
+                <div class="dropdown ui-select" data-ui-select="quality">
+                  <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
+                    <span class="ui-select-value">默认 · 6 步</span>
+                    <i class="bi bi-chevron-down"></i>
+                  </button>
+                  <ul class="dropdown-menu ui-select-menu"></ul>
+                  <select id="quality" class="native-select" tabindex="-1" aria-label="生成质量">
+                    <option value="default" selected>默认 · 6 步</option>
+                    <option value="high">高质量 · 8 步</option>
+                  </select>
+                </div>
               </div>
               <button class="chip advanced-toggle" id="advancedToggle" type="button" aria-expanded="false">
                 <i class="bi bi-sliders2"></i>高级
@@ -287,22 +299,36 @@
                   <input id="seed" type="number" value="-1" min="-1" max="4294967295">
                 </div>
                 <div class="adv-field">
-                  <label for="vramBudget">显存预算</label>
-                  <select id="vramBudget" class="mini-select">
-                    <option value="auto" selected>自动</option>
-                    <option value="16gb">16GB</option>
-                    <option value="12gb">12GB</option>
-                    <option value="8gb">8GB</option>
-                    <option value="6gb">6GB</option>
-                  </select>
+                  <label>显存预算</label>
+                  <div class="dropdown ui-select is-compact" data-ui-select="vramBudget">
+                    <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
+                      <span class="ui-select-value">自动</span>
+                      <i class="bi bi-chevron-down"></i>
+                    </button>
+                    <ul class="dropdown-menu ui-select-menu"></ul>
+                    <select id="vramBudget" class="native-select" tabindex="-1" aria-label="推理显存预算">
+                      <option value="auto" selected>自动</option>
+                      <option value="16gb">16GB</option>
+                      <option value="12gb">12GB</option>
+                      <option value="8gb">8GB</option>
+                      <option value="6gb">6GB</option>
+                    </select>
+                  </div>
                 </div>
                 <div class="adv-field">
-                  <label for="audio">输出声音</label>
-                  <select id="audio" class="mini-select">
-                    <option value="generate" selected>生成声音</option>
-                    <option value="forced" disabled>沿用输入音轨</option>
-                    <option value="none">静音</option>
-                  </select>
+                  <label>输出声音</label>
+                  <div class="dropdown ui-select is-compact" data-ui-select="audio">
+                    <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
+                      <span class="ui-select-value">生成声音</span>
+                      <i class="bi bi-chevron-down"></i>
+                    </button>
+                    <ul class="dropdown-menu ui-select-menu"></ul>
+                    <select id="audio" class="native-select" tabindex="-1" aria-label="输出声音">
+                      <option value="generate" selected>生成声音</option>
+                      <option value="forced" disabled>沿用输入音轨</option>
+                      <option value="none">静音</option>
+                    </select>
+                  </div>
                 </div>
                 <label class="adv-check"><input id="spark" type="checkbox" checked> Spark 稀疏注意力</label>
               </div>
@@ -450,16 +476,30 @@
           <button class="library-tab is-active" data-filter="all">全部</button>
           <button class="library-tab" data-filter="favorite">收藏</button>
         </div>
-        <select id="libraryMode" class="mini-select" aria-label="生成方式">
+        <select id="libraryMode" class="native-select" aria-label="生成方式">
           <option value="">全部模式</option>
           <option value="text">文生视频</option>
           <option value="image">首尾帧图生</option>
           <option value="references">多参考生成</option>
         </select>
-        <select id="libraryOrder" class="mini-select" aria-label="排序">
+        <div class="dropdown ui-select is-filter" data-ui-select="libraryMode">
+          <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <span class="ui-select-value">全部模式</span>
+            <i class="bi bi-chevron-down"></i>
+          </button>
+          <ul class="dropdown-menu ui-select-menu"></ul>
+        </div>
+        <select id="libraryOrder" class="native-select" aria-label="排序">
           <option value="desc">最新生成</option>
           <option value="asc">最早生成</option>
         </select>
+        <div class="dropdown ui-select is-filter" data-ui-select="libraryOrder">
+          <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <span class="ui-select-value">最新生成</span>
+            <i class="bi bi-chevron-down"></i>
+          </button>
+          <ul class="dropdown-menu ui-select-menu"></ul>
+        </div>
       </div>
     </div>
 

@@ -33,6 +33,7 @@
   var SUBMISSION_KEY = 'h3-studio-submission';
   var MAX_PIXELS = 1920 * 1088;
   var MAX_UPLOAD = 20 * 1024 * 1024;
+  var UI_SELECTS = ['size', 'duration', 'quality', 'vramBudget', 'audio', 'libraryMode', 'libraryOrder'];
 
   /* ---------------- 工具 ---------------- */
   function $(id) { return document.getElementById(id); }
@@ -58,6 +59,60 @@
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) {
       return byte.toString(16).padStart(2, '0');
     }).join('');
+  }
+
+  /** 把原生 select 构建成 Bootstrap 下拉菜单，原生元素继续作为数据源 */
+  function buildUiSelects() {
+    UI_SELECTS.forEach(function (id) {
+      var select = $(id);
+      var wrap = document.querySelector('[data-ui-select="' + id + '"]');
+      if (!select || !wrap) return;
+      var menu = wrap.querySelector('.ui-select-menu');
+      menu.replaceChildren();
+
+      function addOption(option) {
+        var item = node('button', 'ui-select-option');
+        item.type = 'button';
+        item.dataset.value = option.value;
+        item.append(node('span', '', option.textContent), node('i', 'bi bi-check2'));
+        item.addEventListener('click', function () {
+          if (option.disabled) return;
+          select.value = option.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          syncUiSelectLabels();
+        });
+        menu.append(item);
+      }
+
+      Array.from(select.children).forEach(function (child) {
+        if (child.tagName === 'OPTGROUP') {
+          menu.append(node('li', 'ui-select-group', child.label));
+          Array.from(child.children).forEach(addOption);
+        } else if (child.tagName === 'OPTION') {
+          addOption(child);
+        }
+      });
+    });
+    syncUiSelectLabels();
+  }
+
+  /** 同步自定义下拉的选中文本与禁用状态 */
+  function syncUiSelectLabels() {
+    UI_SELECTS.forEach(function (id) {
+      var select = $(id);
+      var wrap = document.querySelector('[data-ui-select="' + id + '"]');
+      if (!select || !wrap) return;
+      var chosen = select.selectedOptions[0];
+      var label = wrap.querySelector('.ui-select-value');
+      if (label) label.textContent = chosen ? chosen.textContent : '请选择';
+      wrap.classList.toggle('is-empty', !chosen);
+      var options = Array.from(select.options);
+      Array.from(wrap.querySelectorAll('.ui-select-option')).forEach(function (item) {
+        var option = options.find(function (candidate) { return candidate.value === item.dataset.value; });
+        item.classList.toggle('is-selected', Boolean(option && option.selected));
+        item.disabled = !option || option.disabled;
+      });
+    });
   }
 
   /** 生成会话 / 消息的本地短编号 */
@@ -622,6 +677,7 @@
     var forced = $('audio').querySelector('[value="forced"]');
     forced.disabled = !hasSource;
     if (!hasSource && $('audio').value === 'forced') $('audio').value = 'generate';
+    syncUiSelectLabels();
   }
 
   /** 读取输出尺寸，自定义时校验 32 倍数与像素上限 */
@@ -670,6 +726,7 @@
     setMode(draft.mode);
     renderAttachments();
     syncHeader();
+    syncUiSelectLabels();
     saveDraft();
   }
 
@@ -681,7 +738,6 @@
     $('chatTitleText').textContent = title;
     var model = MODELS[state.mode] || MODELS.text;
     $('chatModelPill').innerHTML = '<i class="bi bi-stars"></i>' + model.short;
-    $('composerModel').textContent = model.label;
     document.title = title + ' · MiniMax H3 Studio';
   }
 
@@ -1698,6 +1754,7 @@
     $('gpuName').textContent = data.gpu || 'GPU 信息暂不可用';
     if (data.default_vram_budget && !$('vramBudget').dataset.userPicked && $('vramBudget').value === 'auto') {
       $('vramBudget').value = data.default_vram_budget;
+      syncUiSelectLabels();
       saveDraft();
     }
     if (data.data_root) $('dataPath').textContent = data.data_root;
@@ -2042,6 +2099,7 @@
       var handler = function () {
         if (id === 'vramBudget') $('vramBudget').dataset.userPicked = '1';
         if (id === 'audio') updateAudioControls();
+        syncUiSelectLabels();
         saveDraft();
       };
       $(id).addEventListener('change', handler);
@@ -2307,6 +2365,7 @@
       setMode(meta.mode || 'text');
     }
     autoGrow();
+    syncUiSelectLabels();
     saveDraft();
     $('promptInput').focus();
     toast('已沿用上次提示词');
@@ -2322,6 +2381,7 @@
     $('duration').value = idea.frames;
     $('promptInput').value = idea.prompt;
     autoGrow();
+    syncUiSelectLabels();
     saveDraft();
     $('promptInput').focus();
     toast('镜头灵感已填入，按 Enter 开始生成');
@@ -2342,6 +2402,7 @@
   function boot() {
     setTheme(localStorage.getItem(THEME_KEY) || 'dark');
     $('autoSelectSwitch').checked = store.settings.autoSelect !== false;
+    buildUiSelects();
     var session = currentSession();
     applySession(session);
     renderSessions();
