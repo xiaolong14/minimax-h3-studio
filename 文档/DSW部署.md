@@ -20,7 +20,7 @@ df -h /tmp
 | 内容 | 服务器路径 |
 |---|---|
 | 你上传的 Tela 安装包、操作文档 | `/mnt/workspace/minimax/` |
-| H3 Studio 配套文件，共八个 | `/mnt/workspace/minimax/studio/` |
+| H3 Studio 配套文件，共九个 | `/mnt/workspace/minimax/studio/` |
 | 次元创作代码（主入口） | `/mnt/workspace/minimax/studio/infinite-canvas/` |
 | 次元创作工作区数据 | `/mnt/workspace/minimax/canvas-data/` |
 | 校验清单、模型、依赖环境、缓存、生成视频 | `/tmp/tela-h3-runtime/` |
@@ -33,7 +33,7 @@ df -h /tmp
 
 缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.1 安装包并保留原包。[官方 Linux x86_64 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.1/tela-linux-x86_64.tar.gz)
 
-把本地 `代码/` 中的八个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`server.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
+把本地 `代码/` 中的九个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`doctor.sh`、`server.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
 
 ### Tela 放在哪里
 
@@ -156,7 +156,7 @@ PY
 
 ## 4. 下载完成后启动页面
 
-全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查八个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。Studio 在这里是次元创作的视频渲染服务；日常主入口按第 5 节部署次元创作。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
+全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查九个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。Studio 在这里是次元创作的视频渲染服务；日常主入口按第 5 节部署次元创作。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
 
 ```bash
 (
@@ -164,7 +164,7 @@ PY
   mkdir -p /mnt/workspace/minimax/studio /tmp/tela-h3-runtime/downloads
   cd /mnt/workspace/minimax/studio
 
-  for file in start.sh bootstrap.py server.py index.html studio.css studio.js video_api.py video_jobs.py; do
+  for file in start.sh bootstrap.py doctor.sh server.py index.html studio.css studio.js video_api.py video_jobs.py; do
     if [ ! -s "$file" ]; then
       echo "缺少代码文件 /mnt/workspace/minimax/studio/$file，请先同步配套代码。"
       exit 1
@@ -326,12 +326,32 @@ pnpm build:cli
 
 构建完成后生成 `apps/cli/dist/index.js`。以后修改工作台界面或服务代码，都要重新执行 `pnpm build:cli`。
 
+### 启动前自检
+
+`代码/doctor.sh` 会检查 Python、Tela、GPU、磁盘，以及次元创作需要的 Node 22、pnpm、`node_modules` 和 `apps/cli/dist/index.js`。构建完成后先执行：
+
+```bash
+bash /mnt/workspace/minimax/studio/doctor.sh
+```
+
+「次元创作」一段必须全部通过；首次启动前 Tela、7860 和 7861 显示警告是正常的。只想确认次元创作能否启动时，用：
+
+```bash
+bash /mnt/workspace/minimax/studio/doctor.sh --check-canvas
+```
+
+该模式只检查 Node、pnpm、依赖目录和 CLI 构建产物，失败时会返回非零退出码，可直接放进启动脚本。
+
 ### 启动
 
-先按第 4 节启动 Studio，确认 `http://127.0.0.1:7860/api/health` 正常，再启动次元创作。`H3_STUDIO_AUTOSTART=0` 让次元创作复用已运行的 Studio，避免它用系统 Python 再拉起一个缺少 Tela 环境的实例。
+先按第 4 节启动 Studio，确认 `http://127.0.0.1:7860/api/health` 正常，再启动次元创作。`H3_STUDIO_AUTOSTART=0` 让次元创作复用已运行的 Studio，避免重复启动；即使设为 `1`，CLI 也会走 `bootstrap.py`，不会再用裸 `server.py` 拉起缺少 Tela 环境的实例。
+
+次元创作默认只监听 `127.0.0.1`。DSW 的 `/proxy/7861/` 是外部代理，必须用 `INFINITE_CANVAS_HOST=0.0.0.0` 才能连上；`INFINITE_CANVAS_ALLOWED_HOSTS` 控制 Host 白名单和同源校验，调试可设为 `*`，固定域名时改成实际域名（逗号分隔）。`*` 会同时放开 CSRF 同源保护，只适合受控环境。
 
 ```bash
 cd /mnt/workspace/minimax/studio/infinite-canvas
+INFINITE_CANVAS_HOST=0.0.0.0 \
+INFINITE_CANVAS_ALLOWED_HOSTS='*' \
 H3_STUDIO_AUTOSTART=0 \
 node apps/cli/dist/index.js serve \
   --port 7861 \
@@ -342,7 +362,7 @@ node apps/cli/dist/index.js serve \
 
 ```bash
 cd /mnt/workspace/minimax/studio/infinite-canvas
-nohup env H3_STUDIO_AUTOSTART=0 node apps/cli/dist/index.js serve \
+nohup env INFINITE_CANVAS_HOST=0.0.0.0 INFINITE_CANVAS_ALLOWED_HOSTS='*' H3_STUDIO_AUTOSTART=0 node apps/cli/dist/index.js serve \
   --port 7861 --data-dir /mnt/workspace/minimax/canvas-data \
   > /mnt/workspace/minimax/canvas.log 2>&1 &
 ```
@@ -464,13 +484,14 @@ wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
 |---|---|
 | ModelScope 下载慢 | 请求缺少地域头时曾走公网 CDN。加入 `X-Aliyun-Region-Id: cn-hangzhou` 后，同一文件实测从约 **0.9 MB/s** 提升到 **18.2 MB/s**。速度随实例和时段变化。 |
 | Tela 安装包下载慢 | GitHub 直连曾遇到慢速、SSL 和超时，代理曾测得约 **0.4 MB/s**。服务器缺包时可从本地 `代码/resource/` 上传一次。 |
+| 自动启动 H3 报 `[Errno 2] ... 'tela'` | 画布 CLI 曾直接执行 `server.py`，没有经过 `bootstrap.py`，所以 `TELA_BIN`、模型目录和 `PATH` 都没设置。新版已改为自动执行 `bootstrap.py`；手动启动时用 `bash 代码/start.sh`，并保持 `TELA_DATA_ROOT=/tmp/tela-h3-runtime`。 |
 | 已有安装包，启动器仍从 GitHub 获取 | 检查服务器路径是否在第 2 节的查找范围，或设置 `TELA_ASSET_PATH`。日志出现 SHA-256 不匹配时，核对已有包的版本与完整性。 |
 | curl 一直显示 `0%` | 下载不足 1% 时取整。第 3 节提供全部权重的总进度，第 6 节提供单个文件的 Wget 进度条。 |
 | 终端出现 `>` 等待补充输入 | 先按 Ctrl+C 回到正常命令提示符，再复制完整代码块执行。 |
 | CPU 下载后切回 GPU | 两个实例的 `/tmp` 是否共享尚未确认，切换后先检查文件。 |
 | 想节省 GPU 使用时间 | 先用 CPU 处理下载，确认文件可用后再进行 GPU 推理测试。 |
 | 旧版生成返回 504 | 同步请求等待生成完成时，DSW 网关先关闭连接。实例上一次横屏 480P 测试仍生成了 864×480、3.04 秒的 MP4，后台记录生成耗时约 101.8 秒，返回结果时因连接已断报 `BrokenPipeError`。遇到该现象，先查 Studio 日志和临时输出目录，再决定是否重试。 |
-| 次元创作 7861 打不开 | 确认已执行 `pnpm build:cli`、进程仍在运行，并查看 `/mnt/workspace/minimax/canvas.log`；DSW 的入口地址要使用 `/proxy/7861/`。 |
+| 次元创作 7861 打不开 | 先运行 `bash /mnt/workspace/minimax/studio/doctor.sh`，确认 Node 22、`node_modules` 和 `apps/cli/dist/index.js`；再查 `/mnt/workspace/minimax/canvas.log`。DSW 的入口地址要使用 `/proxy/7861/`。 |
 | 次元创作拉取模型失败 | 先确认 Studio 的 `http://127.0.0.1:7860/api/health` 和 `/v1/models` 正常；渠道地址保留 `http://127.0.0.1:7860/v1`，由实例内服务端转发请求。 |
 
 此前 GPU 实例中的八个权重已全部下载并通过 SHA-256 校验，共 **81,618,574,480 字节**。切换实例后需重新确认临时目录中的文件。

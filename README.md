@@ -12,6 +12,7 @@
 ├── 代码/                    # 部署到服务器的配套文件
 │   ├── start.sh
 │   ├── bootstrap.py
+│   ├── doctor.sh             # 启动环境自检
 │   ├── server.py
 │   ├── index.html
 │   ├── studio.css
@@ -23,8 +24,11 @@
 ├── 文档/
 │   ├── DSW部署.md
 │   └── 仙宫云部署.md
+├── 脚本/
+│   └── package-update.ps1    # 生成轻量代码更新包
 └── 素材/
-    └── 仙宫云/              # 镜像封面与图标
+    ├── 仙宫云/              # 镜像封面与图标
+    └── 次元创作Logo/        # 品牌标识与设计稿
 ```
 
 ## 环境部署
@@ -32,6 +36,8 @@
 两个环境共用 `代码/` 目录中的配套文件，按所用平台选择对应文档。
 
 部署后以 **次元创作** 为主入口（7861），H3 Studio（7860）作为它的本地视频渠道。次元创作启动时自动预置「MiniMax H3 Studio（本地）」渠道，地址 `http://127.0.0.1:7860/v1`，包含 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v` 三个模型；本地模式由服务端转发模型请求，保留回环地址即可。
+
+Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TELA_DATA_ROOT`（默认 `/tmp/tela-h3-runtime`），由它设置 `TELA_BIN`、模型目录和 `PATH`，不要再直接启动 `server.py`。`H3_STUDIO_AUTOSTART=0` 可关闭自动启动，改为手动执行 `代码/start.sh`；`H3_STUDIO_BOOTSTRAP` 和 `H3_STUDIO_SERVER` 可覆盖脚本路径。
 
 本版使用官方 **Tela v0.5.1 Linux x86_64 预编译包**。本地 `代码/resource/` 仅存放备用压缩包，文件名为 `tela-linux-x86_64 .tar.gz`（中间有一个空格），另有 `SHA256SUMS.txt`。解压与运行都在 GPU 服务器上完成，安装后的位置、缓存目录和权重路径见两份部署文档。
 
@@ -203,7 +209,7 @@ PY
 
 ## 代码与参考
 
-- `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载。
+- `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载，`doctor.sh` 检查 Python、Tela、GPU 以及次元创作需要的 Node、pnpm 和构建产物。
 - `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。
 - 文生和图生使用 FL2VA，多参考使用 Ref2VA，切换主模型时会重新加载。
 - Pika 默认使用 Tela 的六步采样配置，页面的「高质量」档改为八步。Spark 可在页面开关。

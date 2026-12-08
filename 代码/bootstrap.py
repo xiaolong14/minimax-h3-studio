@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -711,11 +712,25 @@ def main() -> int:
     run([str(tela_bin), "doctor", "--json"], env=env, cwd=root)
     print(f"[网页] 启动 7860 端口页面，模型数据目录：{root}", flush=True)
     print("[推理服务] 点击生成时按需加载模型；释放显存会卸载当前推理服务。", flush=True)
-    try:
-        return subprocess.call([str(python_bin), str(PACKAGE_DIR / "server.py")], env=env, cwd=PACKAGE_DIR)
-    except KeyboardInterrupt:
-        print("\n[停止] 已收到停止请求。", flush=True)
-        return 130
+    child = subprocess.Popen(
+        [str(python_bin), str(PACKAGE_DIR / "server.py")],
+        env=env,
+        cwd=PACKAGE_DIR,
+    )
+
+    def stop_child(signum: int, _frame: object) -> None:
+        # 画布退出时会向 bootstrap 发送 SIGTERM，需要把停止信号转发给 server.py，避免留下孤儿进程。
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop_child)
+    signal.signal(signal.SIGINT, stop_child)
+    return child.wait()
 
 
 if __name__ == "__main__":
