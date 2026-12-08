@@ -20,7 +20,9 @@ df -h /tmp
 | 内容 | 服务器路径 |
 |---|---|
 | 你上传的 Tela 安装包、操作文档 | `/mnt/workspace/minimax/` |
-| 配套页面代码，共四个小文件 | `/mnt/workspace/minimax/studio/` |
+| H3 Studio 配套文件，共八个 | `/mnt/workspace/minimax/studio/` |
+| 次元创作代码（主入口） | `/mnt/workspace/minimax/studio/infinite-canvas/` |
+| 次元创作工作区数据 | `/mnt/workspace/minimax/canvas-data/` |
 | 校验清单、模型、依赖环境、缓存、生成视频 | `/tmp/tela-h3-runtime/` |
 
 `/tmp` 是临时目录，实例停止或切换后要重新确认文件是否还在。
@@ -32,6 +34,27 @@ df -h /tmp
 缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.1 安装包并保留原包。[官方 Linux x86_64 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.1/tela-linux-x86_64.tar.gz)
 
 把本地 `代码/` 中的八个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`server.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
+
+### Tela 放在哪里
+
+Tela 不随 Studio 代码提交，本地备用包和服务器上的安装位置分开记录：
+
+| 内容 | 位置 |
+|---|---|
+| 本地备用安装包 | `06-配套资产/代码/resource/tela-linux-x86_64 .tar.gz`（约 580 MiB，文件名中间有一个空格） |
+| 本地校验文件 | `代码/resource/SHA256SUMS.txt` |
+| 服务器安装包缓存 | `/tmp/tela-h3-runtime/downloads/tela-linux-x86_64-v0.5.1.tar.gz` |
+| 解压后的 Tela | `/tmp/tela-h3-runtime/software/tela-v0.5.1/` 下的 `tela` 可执行文件 |
+| Python 运行环境 | `/tmp/tela-h3-runtime/venv/` |
+| 模型权重 | `/tmp/tela-h3-runtime/models/` |
+| 生成成片 | `/tmp/tela-h3-runtime/output/` |
+| 启动与 Tela 日志 | `/tmp/tela-h3-runtime/logs/` |
+
+启动器按校验和复用安装包，校验不通过的文件会跳过。服务器已有同版本 Tela 时只同步代码，不再上传安装包。
+
+### 上传次元创作
+
+把本地 `代码/infinite-canvas/` 整个目录（不含 `node_modules`）上传到 `/mnt/workspace/minimax/studio/infinite-canvas/`。它和 `server.py` 同级，启动时才能自动找到 H3 Studio。
 
 ## 3. 一次下载全部模型权重
 
@@ -133,7 +156,7 @@ PY
 
 ## 4. 下载完成后启动页面
 
-全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查八个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
+全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查八个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。Studio 在这里是次元创作的视频渲染服务；日常主入口按第 5 节部署次元创作。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
 
 ```bash
 (
@@ -270,7 +293,78 @@ PY
 
 看到 `Studio 已启动，状态 idle` 后刷新 7860 页面。先用默认的横屏 480P、约 3 秒、自动显存预算生成一条文生视频，确认能看到成片预览。启动和快速重启命令都接受终端中显式设置的 `TELA_VRAM_BUDGET`。
 
-## 5. 单独下载文件，显示进度条
+## 5. 部署次元创作（主入口）
+
+次元创作是日常主入口，H3 Studio 只作为它的本地视频渠道。DSW 上保留两个端口：Studio 用 7860，次元创作用 7861。7861 为主入口，7860 仅用于 H3 生成与排查。
+
+### 安装 Node 与 pnpm
+
+DSW 镜像已提供 Node 22 时跳过安装。`node -v` 低于 v22 或命令不存在时，在终端执行：
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+apt-get install -y nodejs
+```
+
+然后启用项目使用的 pnpm 版本：
+
+```bash
+corepack enable
+corepack prepare pnpm@12.6.0 --activate
+node -v && pnpm -v
+```
+
+需要 `node -v` 显示 v22 或更新版本，`pnpm -v` 显示 12.6.0。npm 访问慢时，可先执行 `npm config set registry https://registry.npmmirror.com`。
+
+### 安装依赖并构建
+
+```bash
+cd /mnt/workspace/minimax/studio/infinite-canvas
+pnpm install
+pnpm build:cli
+```
+
+构建完成后生成 `apps/cli/dist/index.js`。以后修改工作台界面或服务代码，都要重新执行 `pnpm build:cli`。
+
+### 启动
+
+先按第 4 节启动 Studio，确认 `http://127.0.0.1:7860/api/health` 正常，再启动次元创作。`H3_STUDIO_AUTOSTART=0` 让次元创作复用已运行的 Studio，避免它用系统 Python 再拉起一个缺少 Tela 环境的实例。
+
+```bash
+cd /mnt/workspace/minimax/studio/infinite-canvas
+H3_STUDIO_AUTOSTART=0 \
+node apps/cli/dist/index.js serve \
+  --port 7861 \
+  --data-dir /mnt/workspace/minimax/canvas-data
+```
+
+终端出现「次元创作」和「打开地址：http://127.0.0.1:7861」即启动成功。需要后台常驻时：
+
+```bash
+cd /mnt/workspace/minimax/studio/infinite-canvas
+nohup env H3_STUDIO_AUTOSTART=0 node apps/cli/dist/index.js serve \
+  --port 7861 --data-dir /mnt/workspace/minimax/canvas-data \
+  > /mnt/workspace/minimax/canvas.log 2>&1 &
+```
+
+### 打开与渠道
+
+- 主入口：Notebook 的 **7861 端口代理**，即 `https://<实例地址>/proxy/7861/`。
+- H3 Studio：`https://<实例地址>/proxy/7860/`，只在排查或单独使用时打开。
+- 首次进入次元创作，打开「设置 → 渠道」，确认已有「MiniMax H3 Studio（本地）」、地址 `http://127.0.0.1:7860/v1`，以及 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v` 三个模型。本地模式由服务端转发模型请求，保留回环地址即可，不要改成需要 DSW 登录态的代理地址。
+- 在首页选「视频创作」，用 `minimax-h3-t2v` 提交一条 480P、约 3 秒的测试任务，确认任务、预览和下载正常。
+
+### 更新
+
+```bash
+cd /mnt/workspace/minimax/studio/infinite-canvas
+# 同步改动的代码后
+pnpm install
+pnpm build:cli
+# 停止旧进程，再重新执行上面的启动命令
+```
+
+## 6. 单独下载文件，显示进度条
 
 CPU 或 GPU 实例均可执行。以下代码块使用绝对路径，从任意目录复制执行即可，所需目录会自动创建。每个文件一个代码块，进度条显示 **百分比、已下载大小、速度、剩余时间**，中断后重新执行同一块即可续传。
 
@@ -364,18 +458,20 @@ wget --continue --tries=5 --timeout=30 --no-verbose --show-progress \
 
 上面的地域默认值适用于本次杭州 DSW，其他地域应按实例配置调整。正式启动时，`bootstrap.py` 按文件存在状态复用已有模型，缺失模型才下载，并按预期字节数确认新下载完整。CPU 实例使用这组命令下载，启动页面的脚本会先检查 GPU。
 
-## 6. 已验证的经验
+## 7. 已验证的经验
 
 | 遇到的问题 | 原因与处理 |
 |---|---|
 | ModelScope 下载慢 | 请求缺少地域头时曾走公网 CDN。加入 `X-Aliyun-Region-Id: cn-hangzhou` 后，同一文件实测从约 **0.9 MB/s** 提升到 **18.2 MB/s**。速度随实例和时段变化。 |
 | Tela 安装包下载慢 | GitHub 直连曾遇到慢速、SSL 和超时，代理曾测得约 **0.4 MB/s**。服务器缺包时可从本地 `代码/resource/` 上传一次。 |
 | 已有安装包，启动器仍从 GitHub 获取 | 检查服务器路径是否在第 2 节的查找范围，或设置 `TELA_ASSET_PATH`。日志出现 SHA-256 不匹配时，核对已有包的版本与完整性。 |
-| curl 一直显示 `0%` | 下载不足 1% 时取整。第 3 节提供全部权重的总进度，第 5 节提供单个文件的 Wget 进度条。 |
+| curl 一直显示 `0%` | 下载不足 1% 时取整。第 3 节提供全部权重的总进度，第 6 节提供单个文件的 Wget 进度条。 |
 | 终端出现 `>` 等待补充输入 | 先按 Ctrl+C 回到正常命令提示符，再复制完整代码块执行。 |
 | CPU 下载后切回 GPU | 两个实例的 `/tmp` 是否共享尚未确认，切换后先检查文件。 |
 | 想节省 GPU 使用时间 | 先用 CPU 处理下载，确认文件可用后再进行 GPU 推理测试。 |
 | 旧版生成返回 504 | 同步请求等待生成完成时，DSW 网关先关闭连接。实例上一次横屏 480P 测试仍生成了 864×480、3.04 秒的 MP4，后台记录生成耗时约 101.8 秒，返回结果时因连接已断报 `BrokenPipeError`。遇到该现象，先查 Studio 日志和临时输出目录，再决定是否重试。 |
+| 次元创作 7861 打不开 | 确认已执行 `pnpm build:cli`、进程仍在运行，并查看 `/mnt/workspace/minimax/canvas.log`；DSW 的入口地址要使用 `/proxy/7861/`。 |
+| 次元创作拉取模型失败 | 先确认 Studio 的 `http://127.0.0.1:7860/api/health` 和 `/v1/models` 正常；渠道地址保留 `http://127.0.0.1:7860/v1`，由实例内服务端转发请求。 |
 
 此前 GPU 实例中的八个权重已全部下载并通过 SHA-256 校验，共 **81,618,574,480 字节**。切换实例后需重新确认临时目录中的文件。
 
@@ -392,5 +488,5 @@ DSW `dsw-2467243`（NVIDIA A10）复用临时盘权重和 Python 环境重启 St
 
 - 2026-12-05 在 `dsw-2469176` 启动新版 Studio。杭州 OSS 内网八路下载并校验 8 个权重，合计 81,618,574,480 字节，用时 431.7 秒。权重在 `/tmp/tela-h3-runtime/models/`。
 - 文生 API 使用 Pika 8 步和 6GB 预算，H.264 成片 864×480、3.000 秒、72 帧。提交到成片约 173 秒，Tela 渲染 114.3 秒，其中采样 41.8 秒。验证了模型列表、Bearer 鉴权、排队取消和 MP4 Range 下载。长片和续片仍需 GPU 实测。
-- Notebook 页面入口在实例地址下的 `/proxy/7860/`。无 DSW 登录会话时，即使提供 Studio API Key，网关也会返回 302。实例内调用 Base URL 为 `http://127.0.0.1:7860/v1`。本次 API Key 保存于 `/tmp/tela-h3-runtime/studio-api.key`，权限为 600。启动日志和测试日志在同一运行目录的 `logs/`。
+- Notebook 页面入口：次元创作在实例地址下的 `/proxy/7861/`，H3 Studio 在 `/proxy/7860/`。无 DSW 登录会话时，即使提供 Studio API Key，网关也会返回 302。实例内调用 Base URL 为 `http://127.0.0.1:7860/v1`。本次 API Key 保存于 `/tmp/tela-h3-runtime/studio-api.key`，权限为 600。启动日志和测试日志在同一运行目录的 `logs/`。
 - 2026-12-05 验证任务计时和内存面板。A10 默认六步和 6GB 预算生成 864×480、73 帧、3.04 秒视频，冷启动总耗时 167 秒，Tela 渲染 103.3 秒。刷新页面后计时继续更新，完成后冻结。生成期间观测到系统内存 18.6 / 28.0 GiB。
