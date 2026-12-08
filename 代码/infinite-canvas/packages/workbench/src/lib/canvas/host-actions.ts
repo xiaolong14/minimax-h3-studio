@@ -6,7 +6,7 @@ import { hostTransactions } from "./host-transaction";
 import type { CanvasSession } from "./canvas-session";
 
 type Nodes = { nodeId: string };
-type Media = { nodeId?: string; position?: Position };
+type Media = { nodeId?: string; position?: Position; referenceNodeId?: string };
 export type HostActionMap = {
     nodeSaveAsset: [Nodes, void];
     nodeSelectReferences: [Nodes, void];

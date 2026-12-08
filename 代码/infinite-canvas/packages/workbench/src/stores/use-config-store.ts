@@ -13,9 +13,9 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { listCallScripts } from "./use-call-script-store";
 import type { ModelChannel, ModelGroup, ChannelModel } from "@infinite-canvas/shared/channels";
 import type { CallScript, ModelCapability } from "@infinite-canvas/shared/models";
-import type { AgentModelSettings, ModelCall, ReasoningEffort } from "@infinite-canvas/shared/model-execution";
+import { H3_VIDEO_MODES, H3_VIDEO_SCRIPT_ID, type AgentModelSettings, type H3VideoSettings, type ModelCall, type ReasoningEffort } from "@infinite-canvas/shared/model-execution";
 
-export type AiConfig = {
+export type AiConfig = H3VideoSettings & {
     agentSettings?: AgentModelSettings;
     channelMode: "remote" | "local";
     baseUrl: string;
@@ -154,6 +154,11 @@ export function findGroupModel(config: AiConfig, value: string) {
 
 export function modelCapabilityOf(config: AiConfig, value: string): ModelCapability | undefined {
     return findGroupModel(config, value)?.model?.capability;
+}
+
+export function getH3VideoMode(config: AiConfig, value = config.model || config.videoModel) {
+    const model = findGroupModel(config, value)?.model;
+    return model?.scriptId === H3_VIDEO_SCRIPT_ID && Object.hasOwn(H3_VIDEO_MODES, model.name) ? H3_VIDEO_MODES[model.name] : undefined;
 }
 
 export function resolveModelForCapability(config: AiConfig, currentModel: string | undefined, capability: ModelCapability) {
@@ -312,11 +317,25 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
 export async function loadChannelConfig() {
     const saved = await channels.load();
     const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
-    let normalized = initial.map(createModelChannel);
+    let changed = false;
+    let normalized = initial.map(createModelChannel).map((channel) => channel.id !== "minimax-h3-local" ? channel : {
+        ...channel,
+        groups: channel.groups.map((group) => group.id !== "minimax-h3-local-default" ? group : {
+            ...group,
+            models: group.models.map((model) => {
+                // 本地执行会校验服务端保存的脚本 ID，升级旧预置模型时也要写回。
+                if (model.capability !== "video" || !Object.hasOwn(H3_VIDEO_MODES, model.name) || model.scriptId !== "openai-video") return model;
+                changed = true;
+                return { ...model, scriptId: H3_VIDEO_SCRIPT_ID };
+            }),
+        }),
+    });
     // 已有工作区若还没有本地 H3 渠道，补一条并持久化，老用户升级后也能直接选用。
     if (!normalized.some((channel) => channel.baseUrl.replace(/\/+$/, "") === H3_STUDIO_BASE_URL)) {
-        normalized = (await channels.save([...normalized, createH3Channel()])).map(createModelChannel);
+        normalized.push(createH3Channel());
+        changed = true;
     }
+    if (changed) normalized = (await channels.save(normalized)).map(createModelChannel);
     useConfigStore.setState((state) => ({ config: withChannels(state.config, normalized) }));
     void importChannelFromUrl();
 }

@@ -6,13 +6,14 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { loadImagePreview, previewUrlFor } from "@workbench/services/image-storage";
-import type { ReferenceImage } from "@workbench/types/image";
+import type { CreateReference } from "@workbench/types/media";
 
 type MentionState = { range: Range; query: string };
 
-export function CreationPromptEditor({ value, references, placeholder, onChange, onSubmit, dialog = false }: {
+export function CreationPromptEditor({ value, references, h3References, placeholder, onChange, onSubmit, dialog = false }: {
     value: string;
-    references: ReferenceImage[];
+    references: CreateReference[];
+    h3References?: boolean;
     placeholder: string;
     onChange: (value: string) => void;
     onSubmit: () => void;
@@ -23,15 +24,20 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [expanded, setExpanded] = useState(false);
-    const images = references.filter((item) => item.type.startsWith("image/"));
-    const options = mention
-        ? images.map((item, index) => ({ item, label: imageReferenceLabel(index) }))
-            .filter(({ item, label }) => !mention.query || item.name.toLowerCase().includes(mention.query.toLowerCase()) || label.includes(mention.query))
-        : [];
+    let pictures = 0, videos = 0;
+    const choices = references.flatMap((item) => {
+        if (h3References) {
+            if (item.kind === "audio") return [];
+            const label = item.kind === "video" ? `<Video ${++videos}>` : `<Picture ${++pictures}>`;
+            return [{ item, label }];
+        }
+        return !item.kind && item.type.startsWith("image/") ? [{ item, label: `@${imageReferenceLabel(pictures++)}` }] : [];
+    });
+    const options = mention ? choices.filter(({ item, label }) => !mention.query || item.name.toLowerCase().includes(mention.query.toLowerCase()) || label.toLowerCase().includes(mention.query.toLowerCase())) : [];
 
     useEffect(() => {
-        for (const item of images) if (item.storageKey) void loadImagePreview(item.storageKey);
-    }, [images]);
+        for (const { item } of choices) if (!item.kind && item.storageKey) void loadImagePreview(item.storageKey);
+    }, [choices]);
 
     useEffect(() => {
         const editor = editorRef.current;
@@ -59,7 +65,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
     useEffect(() => {
         const editor = editorRef.current;
         if (!editor) return;
-        const labels = new Map(images.map((item, index) => [item.id, `@${imageReferenceLabel(index)}`]));
+        const labels = new Map(choices.map(({ item, label }) => [item.id, label]));
         editor.querySelectorAll<HTMLElement>("[data-reference-id]").forEach((node) => {
             const label = labels.get(node.dataset.referenceId || "");
             if (!label) node.remove();
@@ -67,7 +73,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         });
         const next = readPrompt(editor).replace(/\n{3,}/g, "\n\n");
         if (next !== value) onChange(next);
-    }, [images, onChange, value]);
+    }, [choices, onChange, value]);
 
     const updateMention = () => {
         const selection = window.getSelection();
@@ -78,7 +84,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
             return;
         }
         const match = /@([^\s@]*)$/.exec(node.textContent?.slice(0, offset) || "");
-        if (!match || !images.length) {
+        if (!match || !choices.length) {
             setMention(null);
             return;
         }
@@ -89,15 +95,15 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
         setActiveIndex(0);
     };
 
-    const selectMention = (item: ReferenceImage, label: string) => {
+    const selectMention = (item: CreateReference, label: string) => {
         if (!mention || !editorRef.current) return;
         const token = document.createElement("span");
         token.contentEditable = "false";
         token.dataset.referenceId = item.id;
-        token.dataset.mention = `@${label}`;
+        token.dataset.mention = label;
         token.className = "mx-1 inline-flex size-5 items-center overflow-hidden rounded-sm border bg-muted align-[-0.2em] text-[10px]";
-        token.title = `@${label} · ${item.name}`;
-        const source = item.dataUrl || previewUrlFor(item.storageKey);
+        token.title = `${label} · ${item.name}`;
+        const source = item.kind ? undefined : item.dataUrl || previewUrlFor(item.storageKey);
         if (source) {
             const image = document.createElement("img");
             image.src = source;
@@ -161,9 +167,9 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                                 selectMention(item, label);
                             }}
                         >
-                            {item.dataUrl || previewUrlFor(item.storageKey) ? <img src={item.dataUrl || previewUrlFor(item.storageKey)} alt="" className="size-9 rounded-md bg-muted object-cover" /> : null}
+                            {!item.kind && (item.dataUrl || previewUrlFor(item.storageKey)) ? <img src={item.dataUrl || previewUrlFor(item.storageKey)} alt="" className="size-9 rounded-md bg-muted object-cover" /> : null}
                             <span className="min-w-0">
-                                <span className="block font-medium">@{label}</span>
+                                <span className="block font-medium">{label}</span>
                                 <span className="block truncate text-xs text-muted-foreground">{item.name}</span>
                             </span>
                         </button>
@@ -227,6 +233,7 @@ export function CreationPromptEditor({ value, references, placeholder, onChange,
                                     dialog
                                     value={value}
                                     references={references}
+                                    h3References={h3References}
                                     placeholder={placeholder}
                                     onChange={onChange}
                                     onSubmit={() => {

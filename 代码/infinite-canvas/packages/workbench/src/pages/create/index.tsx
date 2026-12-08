@@ -7,6 +7,8 @@ import { useSearchParams } from "react-router-dom";
 
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
+import { MediaPlayer } from "@workbench/components/media-player";
 import type { StoredOutputAudio, StoredOutputImage, StoredOutputVideo } from "@infinite-canvas/shared/sync-records";
 import { GenerationWorkspaceSheet } from "@workbench/components/generation-history";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -23,10 +25,10 @@ import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
-import { findGroupModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { findGroupModel, getH3VideoMode, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { nanoid } from "nanoid";
 import { takeCreateDraft } from "@workbench/services/create/draft";
-import type { ReferenceImage } from "@workbench/types/image";
+import type { CreateReference } from "@workbench/types/media";
 import { greeting } from "@workbench/lib/greeting";
 import { createSessionId, createSessions, mergeSessions, sessionIdOf, sessionLogs, type AudioLog, type CreateKind, type CreateLog, type CreateMode, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { agentSession, type CreateAgentItem } from "@workbench/services/create/agent-logs";
@@ -62,6 +64,7 @@ export default function CreatePage() {
     const [referenceFilesReady, setReferenceFilesReady] = useState(true);
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [mediaPreview, setMediaPreview] = useState<CreateReference>();
     const [historyOpen, setHistoryOpen] = useState(false);
     const feed = useRef<HTMLDivElement>(null);
     const touched = useRef(false);
@@ -76,6 +79,7 @@ export default function CreatePage() {
     const remove = useCallback((ids: string[]) => setLogs((items) => items.filter((item) => !ids.includes(item.id))), []);
     const [runtimeOptions, setRuntimeOptions] = useState<RuntimeOptions>({});
     const generationConfig = useMemo(() => ({ ...effectiveConfig, ...runtimeOptions }), [effectiveConfig, runtimeOptions]);
+    const acceptsMixedReferences = type === "video" && !!getH3VideoMode(generationConfig, generationConfig.videoModel);
     const updateCreateConfig = useCallback(<K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => {
         if (isRuntimeOptionKey(key)) setRuntimeOptions((current) => ({ ...current, [key]: value }));
         else updateConfig(key, value);
@@ -194,7 +198,7 @@ export default function CreatePage() {
 
     const runGeneration = async (kind: CreateKind, text: string, onStarted?: () => void) => {
         touched.current = true;
-        const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references, onStarted };
+        const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references.filter((item) => kind === "video" || !item.kind), onStarted };
         if (kind === "image") await generation.generateImage(options);
         else if (kind === "video") await generation.generateVideo(options);
         else await generation.generateAudio(options);
@@ -270,7 +274,7 @@ export default function CreatePage() {
         if (type === "agent") {
             touched.current = true;
             const text = prompt;
-            const sent = references;
+            const sent = references.filter((item) => !item.kind);
             clearComposer();
             void agent.send(activeSessionId, text, { references: sent });
             return;
@@ -361,7 +365,8 @@ export default function CreatePage() {
     const insertPickedAsset = async (payload: CanvasAssetInput) => {
         if (payload.kind === "text") setPrompt(payload.content);
         else if (payload.kind === "image") await acceptReferences([{ id: nanoid(), name: payload.title, type: payload.mimeType, dataUrl: payload.url, storageKey: payload.storageKey }], pageAbort(), "append");
-        else toast.warning("创作页只能使用文本或图片资产。", workbenchMessageOptions.warning);
+        else if (acceptsMixedReferences) await acceptReferences([{ id: nanoid(), kind: payload.kind, name: payload.title, type: payload.mimeType, url: payload.url, storageKey: payload.storageKey }], pageAbort(), "append");
+        else toast.warning("请选择 H3 视频模型来使用音频或视频资产。", workbenchMessageOptions.warning);
     };
 
     const reuse = async (log: CreateLog) => {
@@ -376,7 +381,7 @@ export default function CreatePage() {
         setType(log.kind);
         setPrompt(log.prompt);
         if (log.kind === "image") await generation.generateImage({ prompt: log.prompt, sessionId: activeSessionId, references: log.references });
-        else if (log.kind === "video") await generation.generateVideo({ prompt: log.prompt, sessionId: activeSessionId, references: log.references });
+        else if (log.kind === "video") await generation.generateVideo({ prompt: log.prompt, sessionId: activeSessionId, references: log.references, overrides: { ...log.config, videoSize: log.config.size } });
         else await generation.generateAudio({ prompt: log.prompt, sessionId: activeSessionId, references: [] });
     };
 
@@ -424,7 +429,8 @@ export default function CreatePage() {
             void openPreview(list.map((item, order) => ({ id: `result:${item.id}`, alt: `生成结果 ${order + 1}`, storageKey: item.storageKey, url: item.dataUrl, signal: pageAbort() })), index);
         },
         onPreviewReference: (reference, references = [reference]) => {
-            const list = references.length ? references : [reference];
+            if (reference.kind) { setMediaPreview(reference); return; }
+            const list = references.length ? references.filter(({ kind }) => !kind) : [reference];
             const index = Math.max(0, list.findIndex((item) => item.id === reference.id));
             void openPreview(list.map((item, order) => ({ id: `log-reference:${item.id}`, alt: `参考图 ${order + 1}`, storageKey: item.storageKey, url: item.url || item.dataUrl, signal: pageAbort() })), index);
         },
@@ -446,15 +452,16 @@ export default function CreatePage() {
         onTypeChange: setType,
         prompt,
         onPromptChange: setPrompt,
-        references,
+        references: type === "video" ? references : references.filter(({ kind }) => !kind),
         running,
         config: generationConfig,
         updateConfig: updateCreateConfig,
         onGenerate: generate,
-        onAddFiles: (files: File[]) => void addReferenceFiles(files, pageAbort()),
+        onAddFiles: (files: File[]) => void addReferenceFiles(files, pageAbort(), acceptsMixedReferences),
         onRemoveReference: (id: string) => setReferences((items) => items.filter((item) => item.id !== id)),
-        onPreviewReference: (item: ReferenceImage, items: ReferenceImage[] = references) => {
-            const list = items.length ? items : [item];
+        onPreviewReference: (item: CreateReference, items: CreateReference[] = references) => {
+            if (item.kind) { setMediaPreview(item); return; }
+            const list = items.length ? items.filter(({ kind }) => !kind) : [item];
             const index = Math.max(0, list.findIndex((reference) => reference.id === item.id));
             void openPreview(list.map((reference, order) => ({
                 id: `reference:${reference.id}`,
@@ -514,6 +521,12 @@ export default function CreatePage() {
             </GenerationWorkspaceSheet>
             <PromptSelectDialog open={promptDialogOpen} onOpenChange={setPromptDialogOpen} onSelect={setPrompt} />
             <AssetPickerModal open={assetPickerOpen} parentSignal={pageSignal.current.signal} onInsert={insertPickedAsset} onClose={() => setAssetPickerOpen(false)} />
+            <Dialog open={!!mediaPreview} onOpenChange={(open) => { if (!open) setMediaPreview(undefined); }}>
+                {mediaPreview?.kind && <DialogContent>
+                    <DialogTitle className="truncate pr-6">{mediaPreview.name}</DialogTitle>
+                    <MediaPlayer source={{ ...mediaPreview, kind: mediaPreview.kind, signal: pageAbort() }} className="max-h-[70dvh] w-full" />
+                </DialogContent>}
+            </Dialog>
             {preview ? <ImagePreviewGroup items={preview.items} current={preview.index} open onChange={preview.select} onOpenChange={(open) => { if (!open) preview.close(); }} /> : null}
         </main>
     );

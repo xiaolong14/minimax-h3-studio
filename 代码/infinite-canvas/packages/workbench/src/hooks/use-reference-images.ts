@@ -3,40 +3,53 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { nanoid } from "nanoid";
 import { imageBlobDimensions, readImageBlob, saveImageBlob } from "@workbench/services/image-storage";
-import type { ReferenceImage } from "@workbench/types/image";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
+import { readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
+import type { CreateReference } from "@workbench/types/media";
+import mime from "mime";
 
 export function useReferenceImages(limit?: number, options?: { registerAssets?: boolean }) {
-    const [references, display] = useState<ReferenceImage[]>([]);
+    const [references, display] = useState<CreateReference[]>([]);
     const current = useRef(references);
     const history = useRef<AbortController | null>(null);
     useEffect(() => () => history.current?.abort(), []);
-    const setReferences = useCallback((update: SetStateAction<ReferenceImage[]>) => {
+    const setReferences = useCallback((update: SetStateAction<CreateReference[]>) => {
         current.current = typeof update === "function" ? update(current.current) : update;
         display(current.current);
     }, []);
 
     /** 本地文件写入新键后成为参考图，已有图片沿用原键。 */
-    async function saveReferences(inputs: (ReferenceImage | File)[], signal: AbortSignal) {
-        const items = await Promise.all(inputs.map(async (input): Promise<ReferenceImage> => {
+    async function saveReferences(inputs: (CreateReference | File)[], signal: AbortSignal) {
+        const items = await Promise.all(inputs.map(async (input): Promise<CreateReference> => {
             if (!(input instanceof File)) return input;
-            const { width, height } = await imageBlobDimensions(input, signal);
+            const mimeType = fileMimeType(input);
+            if (mimeType.startsWith("video/") || mimeType.startsWith("audio/")) {
+                const kind = mimeType.startsWith("video/") ? "video" : "audio";
+                const file = input.type === mimeType ? input : input.slice(0, input.size, mimeType);
+                const media = await uploadMediaFile(file, kind, signal);
+                if (options?.registerAssets) await registerMediaAsset({ ...media, width: media.width ?? 0, height: media.height ?? 0, kind, title: input.name, source: "参考素材" })
+                    .catch((error) => console.error("[assets] 参考素材登记失败", error));
+                return { id: nanoid(), name: input.name, type: mimeType, kind, storageKey: media.storageKey };
+            }
+            const image = input.type === mimeType ? input : input.slice(0, input.size, mimeType);
+            const { width, height } = await imageBlobDimensions(image, signal);
             signal.throwIfAborted();
-            const storageKey = await saveImageBlob(input);
-            if (options?.registerAssets) await registerMediaAsset({ kind: "image", storageKey, width, height, bytes: input.size, mimeType: input.type || "image/png", title: input.name, source: "参考图" })
+            const storageKey = await saveImageBlob(image);
+            if (options?.registerAssets) await registerMediaAsset({ kind: "image", storageKey, width, height, bytes: input.size, mimeType: mimeType || "image/png", title: input.name, source: "参考图" })
                 .catch((error) => console.error("[assets] register reference image", error));
-            return { id: nanoid(), name: input.name, type: input.type, storageKey };
+            return { id: nanoid(), name: input.name, type: mimeType, storageKey };
         }));
         signal.throwIfAborted();
         return items;
     }
 
-    function readReference(item: ReferenceImage, signal: AbortSignal) {
+    function readReference(item: CreateReference, signal: AbortSignal) {
+        if (item.kind) return readMediaBlob(item.storageKey, item.url || item.dataUrl, { signal });
         return readImageBlob(item.storageKey, item.url || item.dataUrl, { signal });
     }
 
 
-    async function acceptReferences(items: ReferenceImage[], signal: AbortSignal, mode: "append" | "replace", expected?: ReferenceImage[]) {
+    async function acceptReferences(items: CreateReference[], signal: AbortSignal, mode: "append" | "replace", expected?: CreateReference[]) {
         if (signal.aborted || (expected && expected !== current.current)) return false;
         if (mode === "replace") {
             history.current?.abort();
@@ -73,11 +86,12 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
         return saved.length;
     }
 
-    async function addReferenceFiles(files: File[], signal: AbortSignal) {
+    async function addReferenceFiles(files: File[], signal: AbortSignal, mixed = false) {
         try {
-            const count = await add(files.filter((file) => file.type.startsWith("image/")), signal);
-            if (count && options?.registerAssets && !signal.aborted) toast.success(`已添加 ${count} 张参考图，可在「我的资产 / 默认素材」查看`, workbenchMessageOptions.success);
-        } catch (error) { if (!signal.aborted) toast.error("参考图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
+            const accepted = files.filter((file) => mixed ? /^(image|video|audio)\//.test(fileMimeType(file)) : file.type.startsWith("image/"));
+            const count = await add(accepted, signal);
+            if (count && options?.registerAssets && !signal.aborted) toast.success(mixed ? `已添加 ${count} 个参考素材` : `已添加 ${count} 张参考图，可在「我的资产 / 默认素材」查看`, workbenchMessageOptions.success);
+        } catch (error) { if (!signal.aborted) toast.error(mixed ? "参考素材未能添加，请确认可以读取并保存文件。" : "参考图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
     }
 
     async function pasteReferenceImages(signal: AbortSignal) {
@@ -92,4 +106,8 @@ export function useReferenceImages(limit?: number, options?: { registerAssets?: 
         } catch (error) { if (!signal.aborted) toast.error("剪切板图片未能添加，请确认可以读取并保存文件。", workbenchMessageOptions.error); }
     }
     return { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference };
+}
+
+function fileMimeType(file: File) {
+    return /^(image|video|audio)\//.test(file.type) ? file.type : mime.getType(file.name) || "";
 }

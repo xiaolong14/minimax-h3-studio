@@ -1,6 +1,7 @@
 import { defaultConfig, resolveModelForCapability, type AiConfig } from "@workbench/stores/use-config-store";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
+import { h3VideoSettings, type VideoReferenceOrder } from "@infinite-canvas/shared/model-execution";
 
 import { canvasMediaReferences } from "@workbench/lib/canvas/canvas-node-factory";
 import { hasNodeMedia } from "@workbench/lib/media-source";
@@ -25,12 +26,10 @@ export function audioExtension(mimeType?: string) {
     return "mp3";
 }
 
-export function generationReferences(context: { referenceImages: ReferenceImage[]; referenceVideos: ReferenceVideo[]; referenceAudios: ReferenceAudio[] }) {
-    return [
-        ...canvasMediaReferences("image", context.referenceImages),
-        ...canvasMediaReferences("video", context.referenceVideos),
-        ...canvasMediaReferences("audio", context.referenceAudios),
-    ];
+export function generationReferences(context: { referenceImages: ReferenceImage[]; referenceVideos: ReferenceVideo[]; referenceAudios: ReferenceAudio[]; referenceOrder: VideoReferenceOrder }) {
+    const sources = { image: context.referenceImages, video: context.referenceVideos, audio: context.referenceAudios };
+    const indices = { image: 0, video: 0, audio: 0 };
+    return context.referenceOrder.flatMap(({ kind }) => canvasMediaReferences(kind, [sources[kind][indices[kind]++]]));
 }
 
 export function resolveMetadataReferences(references: readonly CanvasMediaReference[]) {
@@ -39,10 +38,10 @@ export function resolveMetadataReferences(references: readonly CanvasMediaRefere
         const id = String(index);
         const source = "storageKey" in reference ? { storageKey: reference.storageKey } : { url: reference.url };
         if (reference.kind === "image") images.push({ id, name: `reference-${id}.png`, type: "image/png", ...source });
-        else if (reference.kind === "video") videos.push({ id, name: `reference-${id}.mp4`, type: "video/mp4", ...source });
-        else audios.push({ id, name: `reference-${id}.mp3`, type: "audio/mpeg", ...source });
+        else if (reference.kind === "video") videos.push({ id, name: `reference-${id}`, type: "video/mp4", ...source });
+        else audios.push({ id, name: `reference-${id}`, type: "audio/mpeg", ...source });
     }
-    return { images, videos, audios };
+    return { images, videos, audios, referenceOrder: references.map(({ kind }) => ({ kind })) };
 }
 
 export function getGenerationCount(count: string) {
@@ -62,6 +61,7 @@ export function buildGenerationConfig(config: AiConfig, node: ReadonlyCanvasNode
         videoGenerateAudio: node?.metadata?.generateAudio || config.videoGenerateAudio || defaultConfig.videoGenerateAudio,
         videoWatermark: node?.metadata?.watermark || config.videoWatermark || defaultConfig.videoWatermark,
         videoMode: node?.metadata?.videoMode || config.videoMode || defaultConfig.videoMode,
+        ...h3VideoSettings(node?.metadata ?? {}, config),
         audioVoice: node?.metadata?.audioVoice || config.audioVoice || defaultConfig.audioVoice,
         audioFormat: node?.metadata?.audioFormat || config.audioFormat || defaultConfig.audioFormat,
         audioSpeed: node?.metadata?.audioSpeed || config.audioSpeed || defaultConfig.audioSpeed,
@@ -143,7 +143,7 @@ export function sourceNodeReferenceImages(node: CanvasNodeData | null, binding?:
 }
 
 export function isAudioFile(file: File) {
-    return file.type.startsWith("audio/") || /\.(mp3|wav)$/i.test(file.name);
+    return file.type.startsWith("audio/") || /\.(mp3|wav|flac|ogg|m4a)$/i.test(file.name);
 }
 
 export function buildAngleLabel(params: ImageAngleParams) {

@@ -4,6 +4,7 @@ import type { AiConfig } from "@workbench/stores/use-config-store";
 export const runtimeOptionKeys = [
     "quality", "size", "count", "background",
     "vquality", "videoSeconds", "videoGenerateAudio", "videoWatermark", "videoMode",
+    "h3Quality", "h3Seed", "h3Spark", "h3VramBudget", "h3Audio",
     "audioVoice", "audioFormat", "audioSpeed",
 ] as const;
 

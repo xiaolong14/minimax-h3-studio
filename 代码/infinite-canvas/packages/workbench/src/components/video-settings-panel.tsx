@@ -1,12 +1,14 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { H3_VIDEO_SECONDS, type H3VideoSettings } from "@infinite-canvas/shared/model-execution";
+import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Slider } from "radix-ui";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
-import { clampVideoSeconds, computeVideoSize, inferVideoRatio, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
+import { clampVideoSeconds, computeVideoSize, inferVideoRatio, normalizeH3VideoSize, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
-import { type AiConfig } from "@workbench/stores/use-config-store";
+import { boolConfig, getH3VideoMode, type AiConfig } from "@workbench/stores/use-config-store";
 
 const videoModeOptions = [
     { value: "frames", label: "首尾帧模式" },
@@ -24,14 +26,17 @@ export const videoSecondsRange = { min: VIDEO_SECONDS_MIN, max: VIDEO_SECONDS_MA
 
 type VideoSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode", value: string) => void;
+    model?: string;
+    onConfigChange: (key: keyof H3VideoSettings | "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
 };
 
-export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
-    const seconds = Number(clampVideoSeconds(config.videoSeconds || "6"));
+export function VideoSettingsPanel({ config, model, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
+    const h3Mode = getH3VideoMode(config, model);
+    const range = h3Mode ? H3_VIDEO_SECONDS : videoSecondsRange;
+    const seconds = Number(clampVideoSeconds(config.videoSeconds || "6", range));
     const videoMode = normalizeVideoModeValue(config.videoMode);
     const resolution = parseVideoResolution(config.vquality);
     const selectedRatio = inferVideoRatio(config.videoSize || "auto");
@@ -43,7 +48,8 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
         .map((option) => ({ ...option, ...(parseAspectRatio(option.value) ?? { width: 0, height: 0 }) }));
     const applySize = (nextResolution: string, ratio: string) => {
         onConfigChange("vquality", nextResolution);
-        onConfigChange("videoSize", computeVideoSize(nextResolution, ratio));
+        const size = computeVideoSize(nextResolution, ratio);
+        onConfigChange("videoSize", h3Mode ? normalizeH3VideoSize(size) : size);
     };
     const selectResolution = (nextResolution: string) => {
         if (selectedRatio === "auto") onConfigChange("vquality", nextResolution);
@@ -89,20 +95,48 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
             </SettingGroup>
             <SettingGroup title="秒数" color={theme.node.muted}>
                 <div className="flex items-center gap-3" onMouseDown={(event) => event.stopPropagation()}>
-                    <DurationSlider seconds={seconds} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} />
-                    <SecondsInput value={seconds} theme={theme} onCommit={(value) => onConfigChange("videoSeconds", String(value))} />
+                    <DurationSlider seconds={seconds} range={range} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} />
+                    <SecondsInput value={seconds} range={range} theme={theme} onCommit={(value) => onConfigChange("videoSeconds", String(value))} />
                     <span className="shrink-0 text-sm" style={{ color: theme.node.muted }}>s</span>
                 </div>
             </SettingGroup>
-            <SettingGroup title="模式" color={theme.node.muted}>
-                <div className="grid grid-cols-2 gap-2.5">
-                    {videoModeOptions.map((item) => (
-                        <OptionPill key={item.value} selected={videoMode === item.value} theme={theme} onClick={() => onConfigChange("videoMode", item.value)}>
-                            {item.label}
-                        </OptionPill>
-                    ))}
-                </div>
-            </SettingGroup>
+            {h3Mode ? (
+                <>
+                    <SettingGroup title={h3VideoModeLabel(h3Mode)} color={theme.node.muted}>
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                            {h3Mode === "frames" ? "按添加顺序使用第一张图作为首帧、第二张图作为尾帧。可另加一条音频。"
+                                : h3Mode === "reference" ? "可一起添加图片、视频和音频。图片和视频按各自顺序编号，例如 <Picture 1>、<Video 1>。"
+                                : "输入提示词，可另加一条音频。"}
+                        </p>
+                    </SettingGroup>
+                    <details className="border-t pt-3" style={{ borderColor: theme.node.stroke }}>
+                        <summary className="cursor-pointer text-sm font-medium">高级参数</summary>
+                        <div className="mt-3 grid grid-cols-2 gap-3">
+                            <H3Select label="推理步数" value={config.h3Quality || "default"} options={[["anyflow", "AnyFlow · 4 步"], ["default", "Pika · 6 步"], ["high", "Pika · 8 步"]]} onChange={(value) => onConfigChange("h3Quality", value)} />
+                            <H3Select label="显存预算" value={config.h3VramBudget || "auto"} options={[["auto", "自动"], ...["6", "8", "12", "16"].map((gb): [string, string] => [gb + "gb", gb + " GB"])]} onChange={(value) => onConfigChange("h3VramBudget", value)} />
+                            <label className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
+                                随机种子
+                                <Input type="number" min={-1} max={4294967295} placeholder="-1（随机）" value={config.h3Seed ?? ""} onChange={(event) => onConfigChange("h3Seed", event.target.value)} />
+                            </label>
+                            <H3Select label="输出声音" value={config.h3Audio || (boolConfig(config.videoGenerateAudio, true) ? "generate" : "none")} options={[["generate", "生成声音"], ["forced", "沿用输入音轨"], ["none", "静音"]]} onChange={(value) => onConfigChange("h3Audio", value)} />
+                            <label className="col-span-full flex items-center gap-2 text-sm">
+                                <input type="checkbox" checked={boolConfig(config.h3Spark, true)} onChange={(event) => onConfigChange("h3Spark", String(event.target.checked))} />
+                                Spark 稀疏注意力
+                            </label>
+                        </div>
+                    </details>
+                </>
+            ) : (
+                <SettingGroup title="模式" color={theme.node.muted}>
+                    <div className="grid grid-cols-2 gap-2.5">
+                        {videoModeOptions.map((item) => (
+                            <OptionPill key={item.value} selected={videoMode === item.value} theme={theme} onClick={() => onConfigChange("videoMode", item.value)}>
+                                {item.label}
+                            </OptionPill>
+                        ))}
+                    </div>
+                </SettingGroup>
+            )}
         </div>
     );
 }
@@ -114,6 +148,21 @@ export function videoResolutionLabel(value: string) {
 export function videoSizeLabel(value: string) {
     const ratio = inferVideoRatio(value);
     return ratio === "auto" ? "自适应" : ratio;
+}
+
+export function h3VideoModeLabel(mode: NonNullable<ReturnType<typeof getH3VideoMode>>) {
+    return { text: "文生视频", frames: "首尾帧", reference: "多参考" }[mode];
+}
+
+function H3Select({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+    return (
+        <label className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
+            {label}
+            <select className="h-9 min-w-0 rounded-md border bg-popover px-2 text-sm text-popover-foreground" value={value} onChange={(event) => onChange(event.target.value)}>
+                {options.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+            </select>
+        </label>
+    );
 }
 
 export function videoSecondsLabel(value: string) {
@@ -175,11 +224,11 @@ function ResolutionInput({ value, theme, onChange }: { value: string; theme: Can
     );
 }
 
-function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: CanvasTheme; onChange: (value: number) => void }) {
+function DurationSlider({ seconds, range, theme, onChange }: { seconds: number; range: typeof videoSecondsRange; theme: CanvasTheme; onChange: (value: number) => void }) {
     const [tipOpen, setTipOpen] = useState(false);
     const [tipInteraction, setTipInteraction] = useState<"keyboard" | "drag" | null>(null);
     const drag = useRef<{ pointerId: number; seconds: number; x: number } | null>(null);
-    const span = VIDEO_SECONDS_MAX - VIDEO_SECONDS_MIN;
+    const span = range.max - range.min;
     // MouseEvent 使用整数页面坐标，触摸使用实际触点坐标。
     const pointerX = (event: PointerEvent) => event.pointerType === "mouse" ? Math.floor(event.pageX) : event.pageX;
 
@@ -188,9 +237,9 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
         if (!start || event.pointerId !== start.pointerId) return;
         event.preventDefault();
         const delta = (pointerX(event) - start.x) / event.currentTarget.getBoundingClientRect().width * span;
-        const value = Math.max(VIDEO_SECONDS_MIN, Math.min(VIDEO_SECONDS_MAX, start.seconds + delta));
+        const value = Math.max(range.min, Math.min(range.max, start.seconds + delta));
         // 等距时沿用原滑块的取整顺序：端点、按下时的值、最近的整秒。
-        const next = [VIDEO_SECONDS_MIN, VIDEO_SECONDS_MAX, start.seconds, Math.round(value)].reduce((best, candidate) =>
+        const next = [range.min, range.max, start.seconds, Math.round(value)].reduce((best, candidate) =>
             Math.abs(candidate - value) < Math.abs(best - value) ? candidate : best);
         if (next !== seconds) onChange(next);
     }
@@ -209,14 +258,14 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
         if (event.key.startsWith("Arrow") && !event.shiftKey) return;
         // 翻页两秒，Shift+方向键一秒，普通方向键和端点仍由 Radix 处理。
         event.preventDefault();
-        const next = Number(clampVideoSeconds(String(seconds + delta)));
+        const next = Number(clampVideoSeconds(String(seconds + delta), range));
         if (next !== seconds) onChange(next);
     }
 
     return <TooltipProvider>
         <Slider.Root className="group relative mx-[5px] my-[11px] flex h-3 min-w-0 flex-1 touch-none items-center py-1 select-none"
             style={{ "--duration-active": theme.node.activeStroke, "--duration-handle": theme.toolbar.panel, color: theme.node.text } as CSSProperties}
-            min={VIDEO_SECONDS_MIN} max={VIDEO_SECONDS_MAX} step={1} value={[seconds]} onValueChange={([value]) => onChange(value)}
+            min={range.min} max={range.max} step={1} value={[seconds]} onValueChange={([value]) => onChange(value)}
             onKeyDown={handleKey} onPointerMove={moveThumb}
             onPointerDown={(event) => { if (event.button === 0) setTipInteraction("drag"); else event.preventDefault(); }}
             onLostPointerCapture={() => { drag.current = null; setTipInteraction(null); }}>
@@ -226,7 +275,7 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
             <Tooltip open={tipOpen || tipInteraction !== null} onOpenChange={setTipOpen}>
                 <TooltipTrigger asChild>
                     <Slider.Thumb aria-label="视频秒数" aria-valuetext={`${seconds} 秒`}
-                        style={{ translate: `${(seconds - VIDEO_SECONDS_MIN) / span * 100 - 50}%` }}
+                        style={{ translate: `${(seconds - range.min) / span * 100 - 50}%` }}
                         onPointerDown={(event) => { if (event.button === 0) drag.current = { pointerId: event.pointerId, seconds, x: pointerX(event) }; }}
                         onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setTipInteraction("keyboard"); }} onBlur={() => setTipInteraction(null)}
                         className="relative block size-2.5 cursor-pointer rounded-full outline-none before:absolute before:-inset-0.5 after:absolute after:inset-0 after:rounded-full after:bg-(--duration-handle) after:shadow-[0_0_0_2px_currentColor] hover:after:scale-120 focus:after:scale-120 hover:after:outline-5 focus:after:outline-5 after:outline-current/20" />
@@ -238,9 +287,9 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
     </TooltipProvider>;
 }
 
-function SecondsInput({ value, theme, onCommit }: { value: number; theme: CanvasTheme; onCommit: (value: number) => void }) {
+function SecondsInput({ value, range, theme, onCommit }: { value: number; range: typeof videoSecondsRange; theme: CanvasTheme; onCommit: (value: number) => void }) {
     const commit = (input: HTMLInputElement) => {
-        const next = Number(clampVideoSeconds(input.value));
+        const next = Number(clampVideoSeconds(input.value, range));
         input.value = String(next);
         onCommit(next);
     };
@@ -249,8 +298,8 @@ function SecondsInput({ value, theme, onCommit }: { value: number; theme: Canvas
         <label className="flex h-9 w-[68px] shrink-0 overflow-hidden rounded-xl text-sm" style={{ background: theme.node.fill, color: theme.node.text }}>
             <input
                 type="number"
-                min={VIDEO_SECONDS_MIN}
-                max={VIDEO_SECONDS_MAX}
+                min={range.min}
+                max={range.max}
                 className="min-w-0 flex-1 bg-transparent px-2 text-center outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 defaultValue={value}
                 key={value}

@@ -1,4 +1,4 @@
-import { Download, FolderPlus, ImagePlus, LoaderCircle, RotateCcw } from "lucide-react";
+import { Download, FolderPlus, ImagePlus, LoaderCircle, Music2, RotateCcw, Video } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -12,13 +12,13 @@ import { imageQualityLabel, imageSizeLabel } from "@workbench/components/image-s
 import { videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
 import { modelOptionName } from "@workbench/stores/use-config-store";
-import type { ReferenceImage } from "@workbench/types/image";
+import type { CreateReference } from "@workbench/types/media";
 import type { AudioLog, CreateLog, ImageLog, VideoLog } from "@workbench/services/create/logs";
 
 export type CreateEntryActions = {
     signal: AbortSignal;
     onPreviewImage: (image: StoredOutputImage, images?: StoredOutputImage[]) => void;
-    onPreviewReference: (reference: ReferenceImage, references?: ReferenceImage[]) => void;
+    onPreviewReference: (reference: CreateReference, references?: CreateReference[]) => void;
     onAddReference: (image: StoredOutputImage) => Promise<void>;
     onSaveImage: (log: ImageLog, image: StoredOutputImage) => Promise<void>;
     onDownloadImage: (image: StoredOutputImage) => Promise<void>;
@@ -37,9 +37,9 @@ export function CreateEntry({ log, actions, hidePrompt = false }: { log: CreateL
                 <div className="max-w-[72%]">
                     {log.references.length ? (
                         <div className="mb-2 ml-auto flex max-w-[360px] flex-wrap justify-end gap-2">
-                            {log.references.map((reference) => (
-                                <button key={reference.id} type="button" className="size-20 cursor-zoom-in overflow-hidden rounded-xl bg-muted transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`查看参考图 ${reference.name}`} onClick={() => actions.onPreviewReference(reference, log.references)}>
-                                    {reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" /> : reference.url || reference.dataUrl ? <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" /> : null}
+                            {log.references.map((reference: CreateReference) => (
+                                <button key={reference.id} type="button" className="grid size-20 cursor-zoom-in place-items-center overflow-hidden rounded-xl bg-muted transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title={reference.name} aria-label={`查看参考素材 ${reference.name}`} onClick={() => actions.onPreviewReference(reference, log.references)}>
+                                    {reference.kind === "video" ? <Video className="size-5 opacity-60" /> : reference.kind === "audio" ? <Music2 className="size-5 opacity-60" /> : reference.storageKey ? <ImageThumbnail storageKey={reference.storageKey} alt={reference.name} className="size-full" /> : reference.url || reference.dataUrl ? <img src={reference.url || reference.dataUrl} alt={reference.name} className="size-full object-cover" /> : null}
                                 </button>
                             ))}
                         </div>

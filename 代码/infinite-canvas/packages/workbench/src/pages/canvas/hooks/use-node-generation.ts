@@ -24,7 +24,8 @@ import { requestEdit, requestGeneration, requestImageQuestion } from "@workbench
 import { requestAudioGeneration } from "@workbench/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
 import type { UploadedFile } from "@workbench/services/file-storage";
-import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { getH3VideoMode, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { h3VideoSettings, type VideoReferenceOrder } from "@infinite-canvas/shared/model-execution";
 import { useAssetStore } from "@workbench/stores/use-asset-store";
 import { getDataUrlByteSize } from "@workbench/lib/image-utils";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
@@ -216,7 +217,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     }, [session, task.options, applyResult, mediaReceipt]);
 
     const completeVideoNodeTask = useCallback(
-        async (nodeId: string, submissionId: string | undefined, config: AiConfig, prompt: string, images: Parameters<typeof createVideoGenerationTask>[2], signal: AbortSignal, onAccepted: () => void, extra: CanvasNodeData["metadata"] = {}, videos: ReferenceVideo[] = [], audios: ReferenceAudio[] = []) => {
+        async (nodeId: string, submissionId: string | undefined, config: AiConfig, prompt: string, images: Parameters<typeof createVideoGenerationTask>[2], signal: AbortSignal, onAccepted: () => void, extra: CanvasNodeData["metadata"] = {}, videos: ReferenceVideo[] = [], audios: ReferenceAudio[] = [], referenceOrder?: VideoReferenceOrder) => {
             const request = generationRequestsRef.current.get(nodeId);
             if (!request || request.controller.signal !== signal) throw new PluginError("PLUGIN_INACTIVE");
             signal.throwIfAborted();
@@ -229,7 +230,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const options = task.options(nodeId, request.originNodeId, signal);
             const originalFingerprint = submissionId ? await videoChannelFingerprint(config, config.model || config.videoModel, submissionId) : undefined;
             signal.throwIfAborted();
-            const videoTask = await createVideoGenerationTask(config, prompt, images, { ...options, videos, audios });
+            const videoTask = await createVideoGenerationTask(config, prompt, images, { ...options, videos, audios, referenceOrder });
             signal.throwIfAborted();
             if (generationRequestsRef.current.get(nodeId) !== request) throw new PluginError("PLUGIN_INACTIVE");
             if (videoTask.result) {
@@ -403,7 +404,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const sourceTextContent = sourceNode.type === CanvasNodeType.Text ? sourceNode.metadata?.content || "" : "";
             const editingTextNode = mode === "text" && Boolean(sourceTextContent);
             const sourceResource = readNodeResource(sourceNode, "execute", commandContext.scope);
-            const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, commandContext.scope);
+            const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, commandContext.scope, mode === "video" ? getH3VideoMode(generationConfig) : undefined);
             const webVideoSubmissionId = mode === "video" && !models.tasks ? crypto.randomUUID() : undefined;
             const target = sourceNode.type === mode ? sourceNode : createCanvasNode(mode, {
                 x: sourceNode.position.x + sourceNode.width + 96 + getNodeSpec(mode).width / 2,
@@ -525,9 +526,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         webVideoSubmissionId, webVideoTask: undefined, model: generationConfig.model, size: generationConfig.size,
                         seconds: generationConfig.videoSeconds, vquality: generationConfig.vquality, generateAudio: generationConfig.videoGenerateAudio,
                         watermark: generationConfig.videoWatermark, videoMode: generationConfig.videoMode, references: generationReferences(generationContext),
+                        ...h3VideoSettings(generationConfig),
                     };
                     begin(metadata);
-                    await completeVideoNodeTask(rootId, webVideoSubmissionId, generationConfig, effectivePrompt, generationContext.referenceImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios);
+                    await completeVideoNodeTask(rootId, webVideoSubmissionId, generationConfig, effectivePrompt, generationContext.referenceImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios, generationContext.referenceOrder);
                     return;
                 }
                 if (mode === "audio") {
@@ -679,7 +681,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             }
 
-            const context = hasSavedImageMetadata ? null : buildNodeGenerationContext(node.id, nodesRef.current, connectionsRef.current, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext.scope);
+            const context = hasSavedImageMetadata ? null : buildNodeGenerationContext(node.id, nodesRef.current, connectionsRef.current, node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext.scope, node.type === CanvasNodeType.Video ? getH3VideoMode(generationConfig) : undefined);
             const prompt = savedImageMetadata?.prompt || context?.prompt || "";
             if (!prompt) {
                 toast.warning("找不到提示词，无法重试", workbenchMessageOptions.warning);
@@ -727,7 +729,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         generateAudio: generationConfig.videoGenerateAudio,
                         watermark: generationConfig.videoWatermark,
                         videoMode: generationConfig.videoMode,
-                    }, saved?.videos ?? context?.referenceVideos ?? [], saved?.audios ?? context?.referenceAudios ?? []);
+                        ...h3VideoSettings(generationConfig),
+                    }, saved?.videos ?? context?.referenceVideos ?? [], saved?.audios ?? context?.referenceAudios ?? [], saved?.referenceOrder ?? context?.referenceOrder);
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {

@@ -1,8 +1,9 @@
 import { nanoid } from "nanoid";
 import { modelAssetUrl, type ModelAsset, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
+import { H3_VIDEO_SCRIPT_ID, H3_VIDEO_SECONDS, h3VideoSettings, type VideoReferenceOrder } from "@infinite-canvas/shared/model-execution";
 
-import { clampVideoSeconds, computeVideoSize, inferVideoRatio } from "@workbench/lib/media-size";
+import { clampVideoSeconds, computeVideoSize, inferVideoRatio, normalizeH3VideoSize } from "@workbench/lib/media-size";
 import { readMediaBlob, uploadMediaFile, type UploadedFile } from "@workbench/services/file-storage";
 import { boolConfig, channelWrites, encodeGroupModel, findGroupModel, resolveModelRequestConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
@@ -11,7 +12,7 @@ import type { ModelRequestOptions, VideoGenerationResult, VideoGenerationTask, V
 import type { ReferenceImage } from "@workbench/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@workbench/types/media";
 
-type VideoMediaOptions = ModelRequestOptions & { videos?: ReferenceVideo[]; audios?: ReferenceAudio[] };
+type VideoMediaOptions = ModelRequestOptions & { videos?: ReferenceVideo[]; audios?: ReferenceAudio[]; referenceOrder?: VideoReferenceOrder };
 
 export async function requestVideoGeneration(config: AiConfig, prompt: string, references: ReferenceImage[] = [], options?: VideoMediaOptions): Promise<VideoGenerationResult> {
     return waitForVideoGenerationTask(config, await createVideoGenerationTask(config, prompt, references, options), options);
@@ -55,12 +56,30 @@ export async function createVideoGenerationTask(config: AiConfig, prompt: string
     const model = config.model || config.videoModel;
     const requestConfig = resolveModelRequestConfig(config, model);
     const ratio = inferVideoRatio(config.size);
+    const h3 = requestConfig.scriptId === H3_VIDEO_SCRIPT_ID;
+    const size = normalizeVideoSize(config.size, config.vquality);
     const result = await models.createVideoTask({
         call: requestConfig, prompt,
         images: references.map((image) => ({ url: image.url || image.dataUrl, storageKey: image.storageKey })),
         videos: options?.videos?.map((video) => ({ url: video.url, storageKey: video.storageKey })),
         audios: options?.audios?.map((audio) => ({ url: audio.url, storageKey: audio.storageKey })),
-        options: { seconds: clampVideoSeconds(config.videoSeconds), size: normalizeVideoSize(config.size, config.vquality), resolution: normalizeVideoResolution(config.vquality), ratio: ratio === "auto" ? "16:9" : ratio, generateAudio: boolConfig(config.videoGenerateAudio, true), watermark: boolConfig(config.videoWatermark, false), mode: resolveVideoMode(config.videoMode, references.length) },
+        options: {
+            seconds: clampVideoSeconds(config.videoSeconds, h3 ? H3_VIDEO_SECONDS : undefined),
+            size: h3 && size ? normalizeH3VideoSize(size) : size,
+            resolution: normalizeVideoResolution(config.vquality),
+            ratio: ratio === "auto" ? "16:9" : ratio,
+            generateAudio: boolConfig(config.videoGenerateAudio, true),
+            watermark: boolConfig(config.videoWatermark, false),
+            mode: resolveVideoMode(config.videoMode, references.length),
+            ...(h3 && {
+                ...h3VideoSettings(config),
+                referenceOrder: options?.referenceOrder ?? [
+                    ...references.map(({ name }) => ({ kind: "image" as const, name })),
+                    ...(options?.videos ?? []).map(({ name }) => ({ kind: "video" as const, name })),
+                    ...(options?.audios ?? []).map(({ name }) => ({ kind: "audio" as const, name })),
+                ],
+            }),
+        },
     }, options);
     const identity = { model: encodeGroupModel(requestConfig.groupId, requestConfig.model), scriptId: requestConfig.scriptId, script: requestConfig.script };
     return "id" in result ? { ...identity, id: result.id } : { ...identity, id: nanoid(), result: result.result };

@@ -1,4 +1,4 @@
-import type { AiTextMessage } from "@infinite-canvas/shared/model-execution";
+import type { AiTextMessage, H3VideoMode, VideoReferenceOrder } from "@infinite-canvas/shared/model-execution";
 
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -16,6 +16,7 @@ export type NodeGenerationContext = {
     referenceImages: ReferenceImage[];
     referenceVideos: ReferenceVideo[];
     referenceAudios: ReferenceAudio[];
+    referenceOrder: VideoReferenceOrder;
     textCount: number;
     imageCount: number;
     videoCount: number;
@@ -42,11 +43,11 @@ type NodeGenerationGroupInput = {
 
 export type NodeGenerationInput = NodeGenerationResourceInput | NodeGenerationGroupInput;
 
-export function buildNodeGenerationContext(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], prompt: string, binding?: ScopeBinding): NodeGenerationContext {
+export function buildNodeGenerationContext(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], prompt: string, binding?: ScopeBinding, h3Mode?: H3VideoMode): NodeGenerationContext {
     const inputs = buildNodeGenerationInputs(nodeId, nodes, connections, "execute", binding);
     const tokens = parseComposerTokens(prompt);
     if (tokens.some((token) => token.type === "reference")) {
-        return buildComposerGenerationContext(inputs, tokens);
+        return buildComposerGenerationContext(inputs, tokens, h3Mode);
     }
 
     const resourceInputs = flattenGenerationInputs(inputs);
@@ -62,6 +63,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
         referenceImages,
         referenceVideos,
         referenceAudios,
+        referenceOrder: referenceOrder(resourceInputs),
         textCount: resourceInputs.filter((input) => input.type === "text").length,
         imageCount: referenceImages.length,
         videoCount: referenceVideos.length,
@@ -69,7 +71,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: readonly Reado
     };
 }
 
-function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>): NodeGenerationContext {
+function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: ReturnType<typeof parseComposerTokens>, h3Mode?: H3VideoMode): NodeGenerationContext {
     const inputByNodeId = new Map(inputs.map((input) => [input.nodeId, input]));
     const selectedInputs: NodeGenerationResourceInput[] = [];
     const labelByNodeId = new Map<string, string>();
@@ -77,6 +79,19 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
     const signals: AbortSignal[] = [];
     const counts = { image: 0, video: 0, audio: 0, text: 0 };
     let nextPrompt = "";
+    if (h3Mode) {
+        for (const resource of flattenGenerationInputs(inputs)) {
+            if (resource.type === "text") continue;
+            const index = counts[resource.type]++;
+            const label = h3Mode === "reference" && resource.type === "image" ? `<Picture ${index + 1}>`
+                : h3Mode === "reference" && resource.type === "video" ? `<Video ${index + 1}>`
+                    : h3Mode === "frames" && resource.type === "image" && index < 2 ? (index === 0 ? "首帧" : "尾帧")
+                        : generationLabel(resource.type, index);
+            labelByNodeId.set(resource.nodeId, label);
+            selectedInputs.push(resource);
+            signals.push(resource.signal);
+        }
+    }
 
     for (const token of tokens) {
         if (token.type === "text") {
@@ -111,11 +126,16 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
         referenceImages,
         referenceVideos,
         referenceAudios,
+        referenceOrder: referenceOrder(selectedInputs),
         textCount: counts.text,
         imageCount: referenceImages.length,
         videoCount: referenceVideos.length,
         audioCount: referenceAudios.length,
     };
+}
+
+function referenceOrder(inputs: NodeGenerationResourceInput[]): VideoReferenceOrder {
+    return inputs.flatMap(({ type, image, video, audio }) => type === "text" ? [] : [{ kind: type, name: (image ?? video ?? audio)?.name }]);
 }
 
 export function buildNodeGenerationInputs(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute" = "render", binding?: ScopeBinding): NodeGenerationInput[] {
@@ -135,9 +155,9 @@ function flattenGenerationInputs(inputs: NodeGenerationInput[]) {
 
 function readNodeGenerationResource(node: ReadonlyCanvasNode, mode: "render" | "execute", binding?: ScopeBinding): NodeGenerationResourceInput[] {
     const resource = readNodeResource(node, mode, binding);
-    if (resource?.kind === "image" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "image", title: node.title, image: { id: node.id, name: `${node.title || node.id}.png`, type: node.metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey } }];
-    if (resource?.kind === "video" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "video", title: node.title, video: { id: node.id, name: `${node.title || node.id}.mp4`, type: node.metadata?.mimeType || "video/mp4", url: resource.url, storageKey: resource.storageKey, bytes: node.metadata?.bytes, width: node.metadata?.naturalWidth, height: node.metadata?.naturalHeight, durationMs: node.metadata?.durationMs } }];
-    if (resource?.kind === "audio" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "audio", title: node.title, audio: { id: node.id, name: `${node.title || node.id}.mp3`, type: node.metadata?.mimeType || "audio/mpeg", url: resource.url, storageKey: resource.storageKey, durationMs: node.metadata?.durationMs } }];
+    if (resource?.kind === "image" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "image", title: node.title, image: { id: node.id, name: node.title || node.id, type: node.metadata?.mimeType || "image/png", dataUrl: resource.url, storageKey: resource.storageKey } }];
+    if (resource?.kind === "video" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "video", title: node.title, video: { id: node.id, name: node.title || node.id, type: node.metadata?.mimeType || "video/mp4", url: resource.url, storageKey: resource.storageKey, bytes: node.metadata?.bytes, width: node.metadata?.naturalWidth, height: node.metadata?.naturalHeight, durationMs: node.metadata?.durationMs } }];
+    if (resource?.kind === "audio" && (resource.storageKey || resource.url)) return [{ nodeId: node.id, signal: resource.signal, type: "audio", title: node.title, audio: { id: node.id, name: node.title || node.id, type: node.metadata?.mimeType || "audio/mpeg", url: resource.url, storageKey: resource.storageKey, durationMs: node.metadata?.durationMs } }];
     if (resource?.kind === "text" && resource.text) return [{ nodeId: node.id, signal: resource.signal, type: "text", title: node.title, text: resource.text }];
     return [];
 }

@@ -13,7 +13,7 @@ export function registerMediaPicker(session: CanvasSession, reportError: (messag
     const active = new Set<() => void>();
     let pending: (() => void) | undefined;
     const dispose = bindHostActions(session, {
-        canvasOpenMediaPicker: ({ nodeId, position = getPosition() }, context) => {
+        canvasOpenMediaPicker: ({ nodeId, referenceNodeId, position = getPosition() }, context) => {
             pending?.();
             const controller = new AbortController();
             const signal = AbortSignal.any([context.signal, session.signal, controller.signal]);
@@ -22,7 +22,7 @@ export function registerMediaPicker(session: CanvasSession, reportError: (messag
             const input = document.createElement("input");
             input.type = "file";
             input.multiple = true;
-            input.accept = "image/*,video/*,audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav";
+            input.accept = "image/*,video/*,audio/*,.mkv,.avi,.m4a,.flac,.ogg";
             input.hidden = true;
             const removeInput = () => {
                 input.removeEventListener("change", select);
@@ -44,7 +44,8 @@ export function registerMediaPicker(session: CanvasSession, reportError: (messag
                 pending = undefined;
                 removeInput();
                 const before = session.getSnapshot().nodes;
-                void executeCommand(canvasImportMedia, { nodeId, position, files }, { scope, session }).then((snapshot) => {
+                const request = referenceNodeId ? { referenceNodeId, files } : { nodeId, position, files };
+                void executeCommand(canvasImportMedia, request, { scope, session }).then((snapshot) => {
                     if (!signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
                 }).catch((error) => {
                     if (!signal.aborted) {
@@ -54,7 +55,8 @@ export function registerMediaPicker(session: CanvasSession, reportError: (messag
                 }).finally(release);
             };
             const unsubscribe = session.subscribe(() => {
-                if (nodeId !== undefined && !session.getSnapshot().nodes.some((node) => node.id === nodeId)) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
+                const target = referenceNodeId ?? nodeId;
+                if (target !== undefined && !session.getSnapshot().nodes.some((node) => node.id === target)) controller.abort(new PluginError("PLUGIN_NOT_FOUND"));
             });
             signal.addEventListener("abort", release, { once: true });
             input.addEventListener("change", select);

@@ -113,9 +113,25 @@ export function readMediaDimensions(size: string, scale: string, ratio: string) 
     return parsePixelSize(computed) || { width: 0, height: 0 };
 }
 
-export function clampVideoSeconds(value: string) {
+export function clampVideoSeconds(value: string, { min, max } = { min: VIDEO_SECONDS_MIN, max: VIDEO_SECONDS_MAX }) {
     const seconds = Math.floor(Number(value) || 6);
-    return String(Math.max(VIDEO_SECONDS_MIN, Math.min(VIDEO_SECONDS_MAX, seconds)));
+    return String(Math.max(min, Math.min(max, seconds)));
+}
+
+export function normalizeH3VideoSize(value: string) {
+    const size = parsePixelSize(value);
+    if (!size || !size.width || !size.height) return value;
+    // Studio 按 32 像素向上对齐，并限制总像素数为 1920×1088。
+    const maxPixels = 1920 * 1088;
+    const align = (side: number) => Math.max(32, Math.ceil(side / 32) * 32);
+    const width = align(size.width);
+    const height = align(size.height);
+    if (width * height <= maxPixels) return `${width}x${height}`;
+    const scale = Math.sqrt(maxPixels / (width * height));
+    const fit = (side: number) => Math.max(32, Math.floor(side * scale / 32) * 32);
+    const fittedWidth = Math.min(fit(width), maxPixels / 32);
+    const fittedHeight = Math.min(fit(height), Math.floor(maxPixels / fittedWidth / 32) * 32);
+    return `${fittedWidth}x${fittedHeight}`;
 }
 
 export function parseVideoResolution(value: string | undefined) {

@@ -1,4 +1,4 @@
-import { BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { BookOpen, FolderPlus, LoaderCircle, Music2, Plus, Send, SlidersHorizontal, Square, Video, X } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -15,8 +15,8 @@ import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeL
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import type { AiConfig } from "@workbench/stores/use-config-store";
-import type { ReferenceImage } from "@workbench/types/image";
+import { getH3VideoMode, type AiConfig } from "@workbench/stores/use-config-store";
+import type { CreateReference } from "@workbench/types/media";
 import type { CreateMode } from "@workbench/services/create/logs";
 import { CreationPromptEditor } from "./create-prompt-editor";
 
@@ -29,14 +29,14 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
     onPromptChange: (prompt: string) => void;
-    references: ReferenceImage[];
+    references: CreateReference[];
     running: boolean;
     config: AiConfig;
     updateConfig: UpdateAiConfig;
     onGenerate: () => void;
     onAddFiles: (files: File[]) => void;
     onRemoveReference: (id: string) => void;
-    onPreviewReference: (reference: ReferenceImage, references?: ReferenceImage[]) => void;
+    onPreviewReference: (reference: CreateReference, references?: CreateReference[]) => void;
     onOpenPrompts: () => void;
     onOpenAssets: () => void;
     openConfigDialog: (shouldPromptContinue?: boolean) => void;
@@ -47,6 +47,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     // 输入框会在空白页和底部之间换位，按实例区分滑动指示条，避免跨位置飞入。
     const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const h3Mode = type === "video" ? getH3VideoMode(config, config.videoModel) : undefined;
     const disabled = !prompt || running;
     const summary = type === "agent" ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
@@ -71,39 +72,48 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         onClick={() => fileInput.current?.click()}
                     >
                         <Plus className="size-5" />
-                        <span className="sr-only">添加参考图</span>
+                        <span className="sr-only">{h3Mode ? "添加参考素材" : "添加参考图"}</span>
                     </button>
                     <TooltipProvider delayDuration={120}>
-                        {references.map((item, index) => (
-                            <Tooltip key={item.id}>
-                                <TooltipTrigger asChild>
-                                    <div className="group relative h-[72px] w-14 shrink-0 overflow-hidden rounded-sm border">
-                                        <button type="button" className="block size-full cursor-zoom-in" aria-label={`查看${item.name}`} onClick={() => onPreviewReference(item, references)}>
-                                            {item.storageKey
-                                                ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-full" />
-                                                : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-full object-cover" /> : null}
-                                        </button>
-                                        <button type="button" className="absolute right-1 top-1 rounded-full bg-background/90 p-1 text-foreground opacity-0 shadow-sm transition group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onRemoveReference(item.id)}>
-                                            <X className="size-3" />
-                                            <span className="sr-only">移除参考图</span>
-                                        </button>
-                                    </div>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" sideOffset={8} className="border-0 bg-transparent p-0 text-inherit shadow-none [&>svg]:hidden">
-                                    <div className="overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-xl">
-                                        {item.storageKey
-                                            ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-32" />
-                                            : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-32 object-cover" /> : null}
-                                        <div className="max-w-32 truncate border-t px-2 py-1 text-[11px]">图片{index + 1} · {item.name}</div>
-                                    </div>
-                                </TooltipContent>
-                            </Tooltip>
-                        ))}
+                        {references.map((item, index) => {
+                            const Icon = item.kind === "video" ? Video : item.kind === "audio" ? Music2 : undefined;
+                            const kindIndex = references.slice(0, index).filter(({ kind }) => kind === item.kind).length + 1;
+                            const label = h3Mode === "reference"
+                                ? item.kind === "audio" ? `外部音频 ${kindIndex}` : `<${item.kind === "video" ? "Video" : "Picture"} ${kindIndex}>`
+                                : h3Mode === "frames" && !item.kind ? ["首帧", "尾帧"][kindIndex - 1] ?? `图片 ${kindIndex}`
+                                    : item.kind === "audio" ? "外部音频" : item.kind === "video" ? "视频" : `图片 ${kindIndex}`;
+                            return (
+                                <Tooltip key={item.id}>
+                                    <TooltipTrigger asChild>
+                                        <div className="group relative h-[72px] w-14 shrink-0 overflow-hidden rounded-sm border">
+                                            <button type="button" className="grid size-full cursor-zoom-in place-items-center" aria-label={`查看${item.name}`} onClick={() => onPreviewReference(item, references)}>
+                                                {Icon ? <Icon className="size-5 text-muted-foreground" /> : item.storageKey
+                                                    ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-full" />
+                                                    : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-full object-cover" /> : null}
+                                            </button>
+                                            <button type="button" className="absolute right-1 top-1 rounded-full bg-background/90 p-1 text-foreground opacity-0 shadow-sm transition group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => onRemoveReference(item.id)}>
+                                                <X className="size-3" />
+                                                <span className="sr-only">移除参考素材</span>
+                                            </button>
+                                        </div>
+                                    </TooltipTrigger>
+                                    <TooltipContent side="top" sideOffset={8} className="border-0 bg-transparent p-0 text-inherit shadow-none [&>svg]:hidden">
+                                        <div className="overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-xl">
+                                            {Icon ? null : item.storageKey
+                                                ? <ImageThumbnail storageKey={item.storageKey} alt={item.name} className="size-32" />
+                                                : item.url || item.dataUrl ? <img src={item.url || item.dataUrl} alt={item.name} className="size-32 object-cover" /> : null}
+                                            <div className="max-w-32 truncate border-t px-2 py-1 text-[11px]">{label} · {item.name}</div>
+                                        </div>
+                                    </TooltipContent>
+                                </Tooltip>
+                            );
+                        })}
                     </TooltipProvider>
                 </div>
                 <CreationPromptEditor
                     value={prompt}
                     references={references}
+                    h3References={h3Mode === "reference"}
                     placeholder={type === "agent" ? "描述你想完成的任务，Agent 会先给出生成卡片，确认后再生成…" : type === "image" ? "描述画面主体、风格、构图、光线和用途，输入 @ 引用参考图…" : type === "video" ? "描述镜头运动、主体动作、场景氛围和画面风格，输入 @ 引用参考图…" : "描述要生成的声音内容、语气和用途，例如温暖自然的中文旁白…"}
                     onChange={onPromptChange}
                     onSubmit={onGenerate}
@@ -151,7 +161,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                             {type === "image"
                                 ? <ImageSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />
                                 : type === "video"
-                                    ? <VideoSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />
+                                    ? <VideoSettingsPanel config={config} model={config.videoModel} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />
                                     : <AudioSettingsPanel config={config} onConfigChange={(key, value) => updateConfig(key, value)} theme={theme} showTitle={false} className="w-full space-y-4" />}
                         </PopoverContent>
                     </Popover>}
@@ -168,7 +178,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
             <input
                 ref={fileInput}
                 type="file"
-                accept="image/*"
+                accept={h3Mode === "reference" ? "image/*,video/*,audio/*,.mkv,.avi,.m4a" : h3Mode === "frames" ? "image/*,audio/*,.m4a" : h3Mode === "text" ? "audio/*,.m4a" : "image/*"}
                 multiple
                 className="hidden"
                 onChange={(event) => {

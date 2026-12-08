@@ -11,11 +11,12 @@ import type { VideoGenerationResult, VideoGenerationTask } from "@workbench/serv
 import { storage } from "@workbench/services/storage/runtime";
 import { hasUnverifiedVideoTask, submittingRecords, updateGenerationRecord } from "@workbench/services/generation-records";
 import { registerMediaAsset } from "@workbench/stores/use-asset-store";
-import { boolConfig, channelWrites, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
-import { clampVideoSeconds } from "@workbench/lib/media-size";
+import { boolConfig, channelWrites, getH3VideoMode, getModelConfigIssue, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
+import { H3_VIDEO_SECONDS } from "@infinite-canvas/shared/model-execution";
+import { clampVideoSeconds, normalizeH3VideoSize } from "@workbench/lib/media-size";
 import { normalizeVideoResolutionValue, normalizeVideoSizeValue } from "@workbench/components/video-settings-panel";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import type { ReferenceImage } from "@workbench/types/image";
+import type { CreateReference } from "@workbench/types/media";
 import { buildAudioLog, buildImageLog, buildVideoLog, serializeLog, type AudioLog, type CreateLog, type ImageLog, type VideoLog } from "@workbench/services/create/logs";
 import { prepareImageResult } from "./image-result";
 import { prepareVideoResult, saveVideoChange, type VideoChange, type VideoDelivery } from "./video-result";
@@ -27,7 +28,7 @@ type RecordsApi = {
     remove: (ids: string[]) => void;
 };
 
-export type LogOptions = { prompt: string; sessionId: string; references: ReferenceImage[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
+export type LogOptions = { prompt: string; sessionId: string; references: CreateReference[]; onStarted?: () => void; onLog?: (log: CreateLog) => void; overrides?: Partial<AiConfig> };
 type ImageOutcome = { image: ImageLog["images"][number] } | { error: string };
 const savingVideoResults = new Set<string>();
 
@@ -42,10 +43,12 @@ function applyImageOutcome(log: ImageLog, slotId: string, outcome: ImageOutcome,
 }
 
 function buildVideoConfig(config: AiConfig, model: string): AiConfig {
+    const h3 = getH3VideoMode(config, model);
+    const size = normalizeVideoSizeValue(config.size, config.vquality);
     return {
         ...config, model, videoModel: model,
-        size: normalizeVideoSizeValue(config.size),
-        videoSeconds: normalizeVideoSeconds(config.videoSeconds),
+        size: h3 ? normalizeH3VideoSize(size) : size,
+        videoSeconds: h3 ? clampVideoSeconds(config.videoSeconds, H3_VIDEO_SECONDS) : normalizeVideoSeconds(config.videoSeconds),
         vquality: normalizeResolution(config.vquality),
         videoGenerateAudio: String(boolConfig(config.videoGenerateAudio, true)),
         videoWatermark: String(boolConfig(config.videoWatermark, false)),
@@ -258,7 +261,8 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
         }
         if (generating.current) return;
         const requestConfig = buildVideoConfig({ ...activeConfig, size: activeConfig.videoSize }, model);
-        const log = buildVideoLog(options.prompt, model, requestConfig, options.references, options.sessionId);
+        const { references } = options;
+        const log = buildVideoLog(options.prompt, model, requestConfig, references, options.sessionId);
         options.onLog?.(log);
         generating.current = true;
         startSession(log.sessionId || "");
@@ -275,7 +279,12 @@ export function useCreateGeneration(records: RecordsApi, pageSignal: { current: 
             const fingerprint = taskId ? undefined : await videoChannelFingerprint(requestConfig, requestConfig.model, log.generationId);
             let task: VideoGenerationTask;
             try {
-                task = await createVideoGenerationTask(requestConfig, options.prompt, options.references, { signal, taskId, target: { page: "video", recordId: log.id } });
+                task = await createVideoGenerationTask(requestConfig, options.prompt, references.filter(({ kind }) => !kind), {
+                    signal, taskId, target: { page: "video", recordId: log.id },
+                    videos: references.filter(({ kind }) => kind === "video"),
+                    audios: references.filter(({ kind }) => kind === "audio"),
+                    referenceOrder: references.map(({ kind, name }) => ({ kind: kind ?? "image", name })),
+                });
             } catch (error) {
                 if (signal?.aborted) return;
                 const pending = models.tasks && isLocalVideoPending(error);
