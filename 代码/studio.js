@@ -34,6 +34,7 @@
   var MAX_PIXELS = 1920 * 1088;
   var MAX_UPLOAD = 20 * 1024 * 1024;
   var UI_SELECTS = ['size', 'duration', 'quality', 'vramBudget', 'audio', 'libraryMode', 'libraryOrder'];
+  var INFERENCE_NAMES = { default: 'Pika H3 Flex', pika: 'Pika H3 Flex', anyflow: 'AnyFlow 2.0', base: '原版 H3' };
 
   /* ---------------- 工具 ---------------- */
   function $(id) { return document.getElementById(id); }
@@ -220,7 +221,7 @@
     return {
       mode: 'text', prompt: '', size: '864x480', frames: '73', quality: 'default',
       seed: '-1', vram_budget: 'auto', spark: true, audio: 'generate', width: '', height: '',
-      files: { first: null, last: null, sourceAudio: null, references: [] }
+      inference_options: {}, files: { first: null, last: null, sourceAudio: null, references: [] }
     };
   }
 
@@ -236,6 +237,7 @@
   /** 补齐旧数据或缺失字段，保证渲染安全 */
   function normalizeDraft(raw) {
     var draft = Object.assign(defaultDraft(), raw || {});
+    if (raw && raw.quality === 'anyflow' && !raw.inference_options) draft.legacy_anyflow = true;
     var files = Object.assign({ first: null, last: null, sourceAudio: null, references: [] }, (raw && raw.files) || {});
     if (!Array.isArray(files.references)) files.references = [];
     draft.files = files;
@@ -542,6 +544,31 @@
   /* ============================================================
      中部：输入区
      ============================================================ */
+  function inferenceFields() {
+    return $$('[data-h3-option]');
+  }
+
+  function collectInferenceOptions() {
+    var options = {};
+    inferenceFields().forEach(function (field) {
+      if (field.value.trim()) options[field.id] = field.value.trim();
+    });
+    return options;
+  }
+
+  function syncInferenceControls() {
+    var profile = $('quality').value;
+    var checkpoint = $('checkpoint');
+    var supported = state.mode === 'image' ? 'fl2va' : 'ref2va';
+    checkpoint.options[0].textContent = state.mode === 'references' ? '自动（Ref2VA）' : '自动（FL2VA）';
+    Array.from(checkpoint.options).forEach(function (option) {
+      option.disabled = Boolean(option.value) && state.mode !== 'text' && option.value !== supported;
+    });
+    if (checkpoint.selectedOptions[0] && checkpoint.selectedOptions[0].disabled) checkpoint.value = '';
+    $('steps').placeholder = { default: '默认 6', anyflow: '默认 4', base: '默认 32' }[profile];
+    $('lora_strength').disabled = profile === 'base';
+  }
+
   /** 从表单收集草稿 */
   function collectDraft() {
     return {
@@ -550,6 +577,8 @@
       size: $('size').value,
       frames: $('duration').value,
       quality: $('quality').value,
+      legacy_anyflow: $('quality').dataset.legacyAnyflow === '1',
+      inference_options: collectInferenceOptions(),
       seed: $('seed').value,
       vram_budget: $('vramBudget').value,
       spark: $('spark').checked,
@@ -589,6 +618,7 @@
         : '描述参考素材如何组合成镜头，例如：让图片里的角色走进雨夜巷口…';
     syncAttachVisibility();
     updateAudioControls();
+    syncInferenceControls();
     syncHeader();
   }
 
@@ -711,7 +741,14 @@
     $('size').value = draft.size;
     previousPresetSize = draft.size === 'custom' ? previousPresetSize : draft.size;
     $('duration').value = draft.frames;
-    $('quality').value = draft.quality;
+    var inference = draft.inference_options || {};
+    var profile = inference.inference || draft.quality;
+    $('quality').value = profile === 'anyflow' || profile === 'base' ? profile : 'default';
+    $('quality').dataset.legacyAnyflow = draft.legacy_anyflow ? '1' : '';
+    inferenceFields().forEach(function (field) {
+      field.value = inference[field.id] == null ? '' : String(inference[field.id]);
+    });
+    if (draft.quality === 'high' && !inference.inference && !inference.steps && !inference.knots) $('steps').value = '8';
     $('seed').value = draft.seed;
     $('vramBudget').value = draft.vram_budget;
     $('spark').checked = Boolean(draft.spark);
@@ -900,13 +937,20 @@
     var sourceAudio = state.mode === 'references' ? null : state.files.sourceAudio;
     var refs = state.mode === 'references' ? state.files.references : [];
     var assets = [first, last, sourceAudio].concat(refs).filter(Boolean);
+    var inferenceOptions = collectInferenceOptions();
+    var profile = $('quality').value;
+    var legacyAnyFlow = profile === 'anyflow' && $('quality').dataset.legacyAnyflow === '1'
+      && Object.keys(inferenceOptions).length === 0;
+    if (profile === 'base') delete inferenceOptions.lora_strength;
+    if (profile !== 'default' && !legacyAnyFlow) inferenceOptions.inference = profile;
     return {
       prompt: prompt,
       width: size.width,
       height: size.height,
       frames: Number($('duration').value),
       seed: $('seed').value === '' ? -1 : Number($('seed').value),
-      quality: $('quality').value,
+      inferenceOptions: inferenceOptions,
+      quality: legacyAnyFlow ? 'anyflow' : undefined,
       vram_budget: $('vramBudget').value,
       spark: $('spark').checked,
       audio: $('audio').value,
@@ -938,8 +982,9 @@
     var session = currentSession();
     var requestBody = {
       mode: state.mode, prompt: payload.prompt, width: payload.width, height: payload.height,
-      frames: payload.frames, seed: payload.seed, spark: payload.spark, quality: payload.quality,
-      vram_budget: payload.vram_budget, audio: payload.audio,
+      frames: payload.frames, seed: payload.seed, spark: payload.spark,
+      vram_budget: payload.vram_budget, audio: payload.audio, quality: payload.quality,
+      ...payload.inferenceOptions,
       first_frame: payload.firstFrame && payload.firstFrame.id,
       last_frame: payload.lastFrame && payload.lastFrame.id,
       source_audio: payload.sourceAudio && payload.sourceAudio.id,
@@ -1456,11 +1501,19 @@
     var details = node('dl', 'recipe');
     var completed = job.completed_at ? new Date(job.completed_at * 1000).toLocaleString('zh-CN') : '—';
     var audioName = { generate: '生成声音', forced: '沿用输入音轨', none: '静音' }[recipe.audio] || '—';
+    var inference = recipe.inference_options || {};
+    var profile = inference.inference || recipe.quality || 'default';
+    var steps = job.result && job.result.steps || inference.steps || { anyflow: 4, base: 32, high: 8 }[profile] || 6;
+    var checkpoint = inference.checkpoint;
+    if (!checkpoint || checkpoint === 'auto') {
+      checkpoint = recipe.mode === 'references' || (recipe.mode === 'image' && !inference.inference && profile === 'anyflow') ? 'ref2va' : 'fl2va';
+    }
     [
       ['来源', job.origin || 'Studio'],
       ['规格', [MODE_NAME[job.mode], job.size ? job.size.replace('x', '×') : '', secondsText(job.target_seconds)].filter(Boolean).join(' · ')],
       ['完成时间', completed],
-      ['推理设置', (recipe.quality === 'high' ? '8 步' : '6 步') + ' · ' + String(recipe.vram_budget || 'auto').toUpperCase() + ' · Spark ' + (recipe.spark ? '开' : '关')],
+      ['推理设置', [checkpoint.toUpperCase(), INFERENCE_NAMES[profile] || INFERENCE_NAMES.pika, steps + ' 步', 'VAE 解码 ' + (inference.vae_video_dec || 'int8').toUpperCase()].join(' · ')],
+      ['运行设置', String(recipe.vram_budget || 'auto').toUpperCase() + ' · Spark ' + (recipe.spark ? '开' : '关')],
       ['随机种子', recipe.seed === -1 ? '随机（-1）' : String(recipe.seed)],
       ['输出声音', audioName]
     ].forEach(function (pair) {
@@ -1532,7 +1585,9 @@
     draft.height = hasPreset ? '' : String(recipe.height || '');
     draft.frames = String(recipe.frames || '73');
     draft.seed = String(recipe.seed == null ? -1 : recipe.seed);
-    draft.quality = recipe.quality === 'high' ? 'high' : 'default';
+    draft.quality = recipe.quality === 'high' || recipe.quality === 'anyflow' ? recipe.quality : 'default';
+    draft.inference_options = recipe.inference_options || {};
+    draft.legacy_anyflow = draft.quality === 'anyflow' && !draft.inference_options.inference;
     draft.vram_budget = recipe.vram_budget || 'auto';
     draft.spark = recipe.spark !== false;
     draft.audio = recipe.audio || 'generate';
@@ -2099,11 +2154,18 @@
       var handler = function () {
         if (id === 'vramBudget') $('vramBudget').dataset.userPicked = '1';
         if (id === 'audio') updateAudioControls();
+        if (id === 'quality') {
+          delete $('quality').dataset.legacyAnyflow;
+          syncInferenceControls();
+        }
         syncUiSelectLabels();
         saveDraft();
       };
       $(id).addEventListener('change', handler);
       if (id === 'seed') $(id).addEventListener('input', saveDraft);
+    });
+    inferenceFields().forEach(function (field) {
+      field.addEventListener('input', saveDraft);
     });
     $('spark').addEventListener('change', saveDraft);
     $('advancedToggle').addEventListener('click', function () {

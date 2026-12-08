@@ -112,7 +112,7 @@ Chat Completions 音频需使用支持音频输出的模型。脚本请求 `moda
 
 H3 Studio 脚本会自动匹配预置和新拉取的 H3 模型。首尾帧的第一张图片写入 `input_reference`，第二张写入 `last_frame`。多参考素材通过 `/files` 上传后，按添加顺序把文件 ID 传给 `references`。图片和视频分别用 `<Picture 1>`、`<Video 1>` 等标签引用，外部音频通过上传加入。选择沿用输入音轨时，优先使用第一条外部音频，也可沿用单段参考视频的原声。
 
-H3 视频可选 3–15 秒。视频设置的「高级参数」对应 Studio 的 `quality`、`seed`、`spark`、`vram_budget` 和 `audio`，步数有 AnyFlow 4 步、Pika 6 步和 Pika 8 步。协议回归覆盖两个帧字段、混合素材顺序及任务查询与下载，运行 `node --import tsx --test tests/call-scripts.test.ts`（工作目录 `packages/workbench`）。
+H3 视频可选 3–15 秒。高级参数可以独立发送 `inference`（方案）、`checkpoint`（主模型）、`steps`（步数）、`sampler`（采样器）、`cfg`（提示词引导）、`shift`（音画调度偏移）、`knots`（自定义噪声表）、`lora_strength`（适配器强度）、`vae_video_enc` / `vae_video_dec`（视频 VAE 编码 / 解码）、`crf` / `pix_fmt`（MP4 压缩与像素格式），以及 `seed`、`spark`、`vram_budget` 和 `audio`。旧请求的 `quality` 仍接受 `default`、`high` 或 `anyflow`。协议回归入口为 `node --import tsx --test tests/call-scripts.test.ts`（工作目录 `packages/workbench`）。
 
 Wan 只选择「Wan 协议视频」：`kf2v` 模型使用首尾帧字段，`s2v` 模型使用图片与音频字段；Wan 3.0、Wan 2.7 的 `i2v` / `r2v` 使用 `input.media`，其中 `r2v` 的图片按参考素材提交。Wan 2.7 `t2v` 使用分辨率与比例，其他文生型号沿用尺寸字段。脚本不替换所选模型。格式参考[万相 3.0](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[Wan 2.7 图生](https://www.alibabacloud.com/help/en/model-studio/image-to-video-general-api-reference)、[文生](https://www.alibabacloud.com/help/en/model-studio/text-to-video-api-reference)和[首尾帧](https://help.aliyun.com/zh/model-studio/legacy-image-to-video-by-first-and-last-frame-api-reference)文档。
 

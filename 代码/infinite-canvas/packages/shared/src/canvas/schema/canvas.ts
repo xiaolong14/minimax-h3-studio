@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { H3_VIDEO_KEYS, type H3VideoSettings } from "../../model-execution.js";
 import { pluginJsonSchema, projectDomainDeclarationSchema, type PluginJsonValue } from "../../plugins.js";
 
 export enum CanvasNodeType {
@@ -63,11 +64,7 @@ export const nodeMetadataSchema = z.object({
     generateAudio: z.string().optional(),
     watermark: z.string().optional(),
     videoMode: z.string().optional(),
-    h3Quality: z.string().optional(),
-    h3Seed: z.string().optional(),
-    h3Spark: z.string().optional(),
-    h3VramBudget: z.string().optional(),
-    h3Audio: z.string().optional(),
+    ...Object.fromEntries(H3_VIDEO_KEYS.map((key) => [key, z.string().optional()])) as Record<keyof H3VideoSettings, z.ZodOptional<z.ZodString>>,
     audioVoice: z.string().optional(),
     audioFormat: z.string().optional(),
     audioSpeed: z.string().optional(),

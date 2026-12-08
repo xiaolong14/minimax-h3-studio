@@ -1,5 +1,5 @@
 import type { CallScript } from "@infinite-canvas/shared/models";
-import { H3_VIDEO_MODES, H3_VIDEO_SCRIPT_ID } from "@infinite-canvas/shared/model-execution";
+import { H3_INFERENCE_FIELDS, H3_VIDEO_MODES, H3_VIDEO_SCRIPT_ID } from "@infinite-canvas/shared/model-execution";
 import { createCallScriptSource } from "./template.js";
 
 const queryVideo = (includeError = false) => String.raw`// taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
@@ -316,7 +316,7 @@ const fields = {
     prompt,
     seconds: options.seconds,
     size: options.size,
-    quality: options.h3Quality,
+    quality: options.h3Inference ? undefined : options.h3Quality,
     seed: options.h3Seed,
     spark: options.h3Spark,
     vram_budget: options.h3VramBudget,
@@ -326,6 +326,17 @@ if (fields.audio === "forced" && !audios.length && videos.length !== 1) {
     invalid("沿用输入音轨需要一条外部音频或一段带原声的参考视频。");
 }
 const form = new FormData();
+const inferenceFields = ${JSON.stringify(H3_INFERENCE_FIELDS)};
+for (const [key, field] of Object.entries(inferenceFields)) {
+    if ((field === "checkpoint" && mode !== "text") ||
+        (field === "lora_strength" && options.h3Inference === "base")) {
+        continue;
+    }
+    const value = typeof options[key] === "string" ? options[key].trim() : "";
+    if (value) {
+        form.set(field, value);
+    }
+}
 for (const [field, value] of Object.entries(fields)) {
     if (value !== undefined && value !== null && value !== "") {
         form.set(field, String(value));

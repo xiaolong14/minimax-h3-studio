@@ -100,6 +100,24 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 - **多条外部音频**在生成前编码为临时 RefMod，一起参与生成。每条最多取前 30 秒。RefMod 不分配 `<Audio N>` 提示词编号。多条音频会增加预编码和模型重新加载的时间。[Tela RefMod 文档](https://github.com/sfumato-ai/tela/blob/v0.5.1/docs/cli.md#reusable-latent-modules-tela-refmod--refmod)
 - **输出声音**默认由模型生成，也可静音。选「沿用输入音轨」时，多段视频须另传外部音频。网页默认使用第一条外部音频，API 可通过 `source_audio` 指定。其他外部音频仍作为生成参考。单段视频未提供外部音频时可沿用该视频原声。
 
+### 主模型、推理方案与解码
+
+高级参数以 Tela v0.5.8 为运行环境。在次元创作的创作页或视频节点，选 H3 模型后打开「高级参数」。Studio 网页直接选「推理」，点「高级」即可独立设置主模型、步数和视频 VAE 解码。
+
+| 设置 | 实际作用 |
+| --- | --- |
+| 主模型 `checkpoint` | H3 的主体权重负责生成视频和声音。文生可以选 FL2VA 或 Ref2VA，首尾帧使用 FL2VA，多参考使用 Ref2VA。随项目准备的两套主权重均为 INT8。 |
+| 推理方案 `inference` | 一套预设由适配权重、采样器、步数与噪声调度等设置组成。Pika H3 Flex 默认 6 步（LCM），AnyFlow 2.0 默认 4 步（Euler），原版 H3 使用无 LoRA 的 32 步 Euler 配置。 |
+| 适配权重 `lora` 与强度 `lora_strength` | LoRA 叠加在与之匹配的主模型上。这里的 Pika 和 AnyFlow LoRA 为少步生成训练，选择方案会加载对应文件。默认强度是 1.0，减弱会减少适配权重的作用。 |
+| 采样步数 `steps` | H3 反复更新潜变量的次数。留空沿用方案调度，填写步数会按调度参数计算噪声表。不同方案的步数不能直接比较生成质量。 |
+| 采样器 `sampler` 与引导 `cfg` | 采样器决定每步如何更新。CFG 越高通常越强调文字条件，也可能让结果变得不自然。使用分窗时 Tela 限制 CFG 不超过 1。 |
+| 调度 `shift` 与 `knots` | `shift` 分别调整视频与音频的噪声调度，例如 `12/3`。`knots` 直接指定递减的视频噪声表，以 0 结尾。三个数对应两步，和显式步数须一致。 |
+| 视频 VAE 编码 `vae_video_enc` | 把首尾帧和视觉参考转换成模型使用的潜变量，可选择 INT8 或 FP16。 |
+| 视频 VAE 解码 `vae_video_dec` | 把采样后的潜变量还原成画面。可选 INT8、INT8:BF16、INT4。INT4 依赖 SM 86/89。 |
+| 成片压缩 `crf` 与 `pix_fmt` | H.264 的 CRF 为 0–51，越小压缩损失越少。4:2:0 播放兼容性更好，4:4:4 保留更多颜色细节。这两项作用于输出视频。 |
+
+例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [Tela v0.5.8 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md)
+
 ## 接入 OpenAI / Sora 视频 API
 
 第三方软件选择支持自定义模型的 **OpenAI/Sora 视频渠道**。Base URL 填 Studio 的 HTTPS 入口加 `/v1`，保留平台代理的路径前缀。如果客户端自动补 `/v1`，只填写入口。API Key 填启动时设置的值，模型从下表选择。
@@ -200,7 +218,7 @@ PY
 - `size` 用 `宽x高`，接受正偶数宽高。默认 `864x480`，也可传 `768x768`、`1280x720`、`1920x1080` 等。推理宽高向上对齐到 32 的倍数，对齐后像素总数最多 2,088,960，成片使用请求尺寸。
 - `input_reference` 和 `last_frame` 可直接在表单上传图片，也可传 `{"file_id":"file-..."}` 或 `{"image_url":"..."}`。图片 URL 支持公网链接和 Base64 data URL。单个上传文件限 20 MiB。`references` 使用 `POST /v1/files` 或 Studio 页面上传得到的文件 ID，multipart 可将数组写成 JSON 字符串。OpenAI Python SDK 2.31 可以把首帧文件直接传给 `input_reference`，对象和扩展字段通过 `extra_body` 或 JSON 请求发送。
 - 可选 `vram_budget=auto/6gb/8gb/12gb/16gb`、`audio=generate/forced/none`、`seed` 和 `spark`。省略 `vram_budget` 时按显卡自动规划。文生或图生用 `source_audio` 引用音频文件 ID。多参考将外部音频和视觉素材一起放进 `references`。如需指定成片音轨，填写 `audio=forced` 和对应的 `source_audio` 文件 ID。两处填写同一文件只计一次。
-- `quality` 可填 `default`（6 步，省略时使用）或 `high`（8 步）。三种模型、编辑、重混和续片均可选。8 步会增加采样耗时，画质差异以同提示词、同种子的实测为准。
+- 旧请求可用 `quality=default/high/anyflow`，分别选择 Pika 6 步、Pika 8 步、AnyFlow 4 步。独立配置使用上表字段，`inference=pika/anyflow/base`，`checkpoint=auto/fl2va/ref2va`。可在一个请求中组合，例如 `inference=anyflow`、`steps=6` 与 `vae_video_dec=int8:bf16`。
 - 状态为 `queued`、`in_progress`、`completed`、`failed`，`progress` 是 0–100 的阶段值。运行中的取消会停止当前 Tela 推理进程，下一任务按需重新加载模型。取消排队任务立即释放名额。
 - 页面和 API 共用一个 FIFO 队列，单 GPU 同时执行一个任务。默认最多 **1,000 个未完成任务**，包括执行中的任务，可通过 `TELA_MAX_PENDING_JOBS` 调至 1–100,000。队列满返回 429 和 `queue_full`，上传处理繁忙返回 429 和 `ingest_busy`。同一逻辑提交重试时复用 `Idempotency-Key`，更改参数时换新键。
 - DSW 队列库、素材和输出存于 `/tmp/tela-h3-runtime/`。临时盘仍在时，排队记录可跨服务重启恢复，执行中断标记为 `server_restarted`。调用方按视频 ID 轮询，实例临时盘清空后记录和视频会一并消失。
@@ -212,6 +230,6 @@ PY
 - `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载，`doctor.sh` 检查 Python、Tela、GPU 以及次元创作需要的 Node、pnpm 和构建产物。
 - `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。
 - 文生和图生使用 FL2VA，多参考使用 Ref2VA，切换主模型时会重新加载。
-- Pika 默认使用 Tela 的六步采样配置，页面的「高质量」档改为八步。Spark 可在页面开关。
+- 独立设置由 Studio 校验并落实为 Tela 启动参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用。仅传旧版 `quality=anyflow` 的请求仍按原有规则使用 Tela 的请求级预设。保存的作品可复用其推理、解码和成片设置。
 
 [Tela v0.5.1](https://github.com/sfumato-ai/tela/releases/tag/v0.5.1) · [Tela 使用文档](https://github.com/sfumato-ai/tela/blob/v0.5.1/docs/cli.md) · [ModelScope H3 权重](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) · [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex)

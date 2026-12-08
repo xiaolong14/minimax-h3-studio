@@ -44,7 +44,11 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a"}
 ASSET_SUFFIXES = IMAGE_SUFFIXES | VIDEO_SUFFIXES | AUDIO_SUFFIXES
 KEYFRAMES = {"input_reference": "first_frame", "last_frame": "last_frame"}
-RENDER_OPTIONS = {"audio", "seed", "spark", "vram_budget", "source_audio", "quality"}
+INFERENCE_OPTIONS = {
+    "inference", "checkpoint", "steps", "sampler", "cfg", "shift", "knots", "lora_strength",
+    "vae_video_enc", "vae_video_dec", "crf", "pix_fmt",
+}
+RENDER_OPTIONS = {"audio", "seed", "spark", "vram_budget", "source_audio", "quality"} | INFERENCE_OPTIONS
 
 
 def get_api_key():
@@ -181,6 +185,8 @@ def extension_keyframe(job, path, lock):
 def normalize_video(job, path, lock):
     width, height = map(int, job.video["size"].split("x"))
     extension = job.request.get("extension")
+    options = job.request.get("inference_options", {})
+    pixel_format = options.get("pix_fmt", "yuv420p")
     temporary = path.with_suffix(".part.mp4")
     scale = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
     args = ["-y", "-i", str(path)]
@@ -192,7 +198,7 @@ def normalize_video(job, path, lock):
         audio_tracks = (extension["source_audio"], inspect_clip(path)[3])
         filters = []
         for index, (seconds, has_audio) in enumerate(zip(durations, audio_tracks)):
-            filters.append(f"[{index}:v]{scale},fps=24,format=yuv420p,trim=duration={seconds},"
+            filters.append(f"[{index}:v]{scale},fps=24,format={pixel_format},trim=duration={seconds},"
                            f"setpts=PTS-STARTPTS[v{index}]")
             audio = (f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,apad"
                      if has_audio else "anullsrc=r=48000:cl=stereo")
@@ -202,8 +208,8 @@ def normalize_video(job, path, lock):
                      "-map", "[v]", "-map", "[a]"])
     else:
         args.extend(["-map", "0:v:0", "-map", "0:a:0?", "-vf", scale])
-    args.extend(["-t", job.video["seconds"], "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                 "-preset", "fast", "-crf", "18", "-threads", "2",
+    args.extend(["-t", job.video["seconds"], "-c:v", "libx264", "-pix_fmt", pixel_format,
+                 "-preset", "fast", "-crf", str(options.get("crf", 18)), "-threads", "2",
                  "-c:a", "aac", "-movflags", "+faststart", str(temporary)])
     try:
         run_ffmpeg(args, lock, job)
@@ -522,7 +528,7 @@ class VideoAPI:
             references = []
             operation = "extend" if extend else "edit" if edit else "remix" if source_id else "create"
             if operation != "create":
-                allowed = {"prompt", "quality"}
+                allowed = {"prompt", "quality"} | INFERENCE_OPTIONS
                 if edit or extend:
                     allowed.add("video")
                 if extend:

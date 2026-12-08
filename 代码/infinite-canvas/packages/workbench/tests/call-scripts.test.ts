@@ -724,6 +724,28 @@ fixtures.push({
     id: "h3-studio-video",
     cases: [
         {
+            name: "独立提交 H3 主模型、推理方案、采样与解码选项",
+            input: {
+                model: "minimax-h3-t2v",
+                options: {
+                    seconds: "3", size: "864x480", h3Quality: "high", h3Inference: "anyflow", h3Checkpoint: "ref2va",
+                    h3Steps: "6", h3Sampler: "euler", h3Cfg: "1", h3Shift: "12/3", h3Knots: "1,.9,.8,.6,.4,.2,0",
+                    h3LoraStrength: "0.9", h3VaeVideoEnc: "fp16", h3VaeVideoDec: "int8:bf16",
+                    h3Crf: "0", h3PixFmt: "yuv444p",
+                },
+            },
+            steps: [{
+                ...h3Create,
+                data: [
+                    ["inference", "anyflow"], ["checkpoint", "ref2va"], ["steps", "6"], ["sampler", "euler"],
+                    ["cfg", "1"], ["shift", "12/3"], ["knots", "1,.9,.8,.6,.4,.2,0"], ["lora_strength", "0.9"],
+                    ["vae_video_enc", "fp16"], ["vae_video_dec", "int8:bf16"], ["crf", "0"], ["pix_fmt", "yuv444p"],
+                    ...h3Fields("t2v"), ["audio", "generate"],
+                ],
+            }],
+            result: { id: "video_task" },
+        },
+        {
             name: "首尾图分别写入 input_reference 和 last_frame，扩展参数使用 H3 字段",
             input: {
                 model: "minimax-h3-i2v", images: [imageUrl, lastImageUrl],

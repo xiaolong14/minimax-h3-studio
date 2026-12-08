@@ -266,16 +266,17 @@
                 </div>
               </div>
               <div class="option-group">
-                <span class="option-label">质量</span>
+                <span class="option-label">推理</span>
                 <div class="dropdown ui-select" data-ui-select="quality">
                   <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
-                    <span class="ui-select-value">默认 · 6 步</span>
+                    <span class="ui-select-value">Pika H3 Flex</span>
                     <i class="bi bi-chevron-down"></i>
                   </button>
                   <ul class="dropdown-menu ui-select-menu"></ul>
-                  <select id="quality" class="native-select" tabindex="-1" aria-label="生成质量">
-                    <option value="default" selected>默认 · 6 步</option>
-                    <option value="high">高质量 · 8 步</option>
+                  <select id="quality" class="native-select" tabindex="-1" aria-label="推理方案">
+                    <option value="default" selected>Pika H3 Flex</option>
+                    <option value="anyflow">AnyFlow 2.0</option>
+                    <option value="base">原版 H3</option>
                   </select>
                 </div>
               </div>
@@ -286,6 +287,27 @@
 
             <div class="advanced-panel" id="advancedPanel" hidden>
               <div class="adv-grid">
+                <div class="adv-field">
+                  <label for="checkpoint">主模型</label>
+                  <select id="checkpoint" class="mini-select" data-h3-option title="主权重决定可用的素材模式。">
+                    <option value="">自动</option>
+                    <option value="fl2va">FL2VA INT8</option>
+                    <option value="ref2va">Ref2VA INT8</option>
+                  </select>
+                </div>
+                <div class="adv-field">
+                  <label for="steps">采样步数</label>
+                  <input id="steps" data-h3-option title="每次生成更新潜变量的次数。留空使用方案默认值。" type="number" min="1" placeholder="方案默认">
+                </div>
+                <div class="adv-field">
+                  <label for="vae_video_dec">视频 VAE 解码</label>
+                  <select id="vae_video_dec" class="mini-select" data-h3-option title="把生成的潜变量还原成视频画面。">
+                    <option value="">默认（INT8）</option>
+                    <option value="int8">INT8</option>
+                    <option value="int8:bf16">INT8:BF16</option>
+                    <option value="int4">INT4（SM 86/89）</option>
+                  </select>
+                </div>
                 <div class="adv-field">
                   <label for="outputWidth">宽度</label>
                   <input id="outputWidth" type="number" step="any" inputmode="numeric" placeholder="自动">
@@ -332,6 +354,67 @@
                 </div>
                 <label class="adv-check"><input id="spark" type="checkbox" checked> Spark 稀疏注意力</label>
               </div>
+              <details class="adv-inference">
+                <summary>采样、编码与输出</summary>
+                <div class="adv-grid">
+                  <div class="adv-field">
+                    <label for="sampler">采样器</label>
+                    <select id="sampler" class="mini-select" data-h3-option title="决定每一步如何更新潜变量。">
+                      <option value="">方案默认</option>
+                      <option value="lcm">lcm</option>
+                      <option value="euler">euler</option>
+                      <option value="piflow">piflow</option>
+                      <option value="euler_ancestral">euler_ancestral</option>
+                      <option value="res_multistep">res_multistep</option>
+                      <option value="dpmpp_2m">dpmpp_2m</option>
+                      <option value="dpmpp_2m_sde">dpmpp_2m_sde</option>
+                      <option value="er_sde">er_sde</option>
+                      <option value="dpmpp_3m_sde">dpmpp_3m_sde</option>
+                    </select>
+                  </div>
+                  <div class="adv-field">
+                    <label for="cfg">提示词引导 CFG</label>
+                    <input id="cfg" data-h3-option title="调节提示词引导强度。" type="number" min="0" step="any" placeholder="方案默认">
+                  </div>
+                  <div class="adv-field">
+                    <label for="shift">调度偏移（视频/音频）</label>
+                    <input id="shift" data-h3-option title="分别调节视频和音频采样时的噪声分布。" type="text" placeholder="例如 12/3">
+                  </div>
+                  <div class="adv-field">
+                    <label for="knots">自定义噪声表</label>
+                    <input id="knots" data-h3-option title="使用 0 到 1 的递减数值，以 0 结尾。" type="text" placeholder="例如 1,0.5,0">
+                  </div>
+                  <div class="adv-field">
+                    <label for="lora_strength">LoRA 强度</label>
+                    <input id="lora_strength" data-h3-option title="决定适配权重对主模型的影响。" type="number" step="any" placeholder="默认 1">
+                  </div>
+                  <div class="adv-field">
+                    <label for="vae_video_enc">视频 VAE 编码</label>
+                    <select id="vae_video_enc" class="mini-select" data-h3-option title="把首尾帧等视觉输入编码为潜变量。">
+                      <option value="">Tela 默认</option>
+                      <option value="int8">INT8</option>
+                      <option value="fp16">FP16</option>
+                    </select>
+                  </div>
+                  <div class="adv-field">
+                    <label for="crf">MP4 压缩 CRF</label>
+                    <input id="crf" data-h3-option title="数值越小，压缩损失越少。" type="number" min="0" max="51" placeholder="默认 16">
+                  </div>
+                  <div class="adv-field">
+                    <label for="pix_fmt">MP4 像素格式</label>
+                    <select id="pix_fmt" class="mini-select" data-h3-option title="4:4:4 保留更多颜色细节，4:2:0 更易播放。">
+                      <option value="">默认（4:2:0）</option>
+                      <option value="yuv420p">4:2:0</option>
+                      <option value="yuv444p">4:4:4</option>
+                    </select>
+                  </div>
+                </div>
+              </details>
+              <details class="adv-inference">
+                <summary>LoRA 和预设说明</summary>
+                <p class="adv-help">LoRA 是叠加到 H3 主模型上的适配权重。Pika 和 AnyFlow 各带一套适配权重，用较少步数生成。原版 H3 直接用主模型。</p>
+                <p class="adv-help">预设组合了适配权重、采样器与默认步数。可以单独覆盖步数和 VAE 精度。首尾帧用 FL2VA，多参考用 Ref2VA。</p>
+              </details>
               <div class="adv-audio" id="sourceAudioArea">
                 <button class="attach-btn" type="button" data-attach="sourceAudio"><i class="bi bi-music-note-beamed"></i>输入音频</button>
                 <span class="attach-hint">可选 · ≤ 20 MiB</span>

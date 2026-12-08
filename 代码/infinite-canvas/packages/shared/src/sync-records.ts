@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { H3_VIDEO_KEYS, type H3VideoSettings } from "./model-execution.js";
 import { StorageError } from "./storage-data.js";
 import { remoteVideoIdentitySchema, videoChannelFingerprintSchema } from "./model-http.js";
 import type { ArchiveResource } from "./work-archive.js";
@@ -137,7 +138,7 @@ export const generationRecordSchemas = {
     video: record.extend({
         config: config.extend({
             videoModel: text, vquality: text, videoSeconds: text, videoGenerateAudio: text, videoWatermark: text, videoMode: text,
-            h3Quality: text.optional(), h3Seed: text.optional(), h3Spark: text.optional(), h3VramBudget: text.optional(), h3Audio: text.optional(),
+            ...Object.fromEntries(H3_VIDEO_KEYS.map((key) => [key, text.optional()])) as Record<keyof H3VideoSettings, z.ZodOptional<z.ZodString>>,
         }),
         resolution: text, seconds: text, video: result.extend({ url: text.optional() }).transform(portableMedia).optional(),
     }),

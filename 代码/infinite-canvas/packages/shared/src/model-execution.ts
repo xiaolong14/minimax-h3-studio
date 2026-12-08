@@ -87,22 +87,27 @@ export const H3_VIDEO_MODES: Readonly<Record<string, H3VideoMode>> = {
 
 export type VideoReferenceKind = "image" | "video" | "audio";
 export type VideoReferenceOrder = { kind: VideoReferenceKind; name?: string }[];
-export type H3VideoSettings = {
-    h3Quality?: string;
-    h3Seed?: string;
-    h3Spark?: string;
-    h3VramBudget?: string;
-    h3Audio?: string;
-};
+export const H3_INFERENCE_FIELDS = {
+    h3Inference: "inference",
+    h3Checkpoint: "checkpoint",
+    h3Steps: "steps",
+    h3Sampler: "sampler",
+    h3Cfg: "cfg",
+    h3Shift: "shift",
+    h3Knots: "knots",
+    h3LoraStrength: "lora_strength",
+    h3VaeVideoEnc: "vae_video_enc",
+    h3VaeVideoDec: "vae_video_dec",
+    h3Crf: "crf",
+    h3PixFmt: "pix_fmt",
+} as const;
+export type H3InferenceKey = keyof typeof H3_INFERENCE_FIELDS;
+export const H3_INFERENCE_KEYS = Object.keys(H3_INFERENCE_FIELDS) as H3InferenceKey[];
+export const H3_VIDEO_KEYS = ["h3Quality", "h3Seed", "h3Spark", "h3VramBudget", "h3Audio", ...H3_INFERENCE_KEYS] as const;
+export type H3VideoSettings = Partial<Record<(typeof H3_VIDEO_KEYS)[number], string>>;
 
 export function h3VideoSettings(settings: H3VideoSettings, fallback?: H3VideoSettings): H3VideoSettings {
-    return {
-        h3Quality: settings.h3Quality ?? fallback?.h3Quality,
-        h3Seed: settings.h3Seed ?? fallback?.h3Seed,
-        h3Spark: settings.h3Spark ?? fallback?.h3Spark,
-        h3VramBudget: settings.h3VramBudget ?? fallback?.h3VramBudget,
-        h3Audio: settings.h3Audio ?? fallback?.h3Audio,
-    };
+    return Object.fromEntries(H3_VIDEO_KEYS.map((key) => [key, settings[key] ?? fallback?.[key]]));
 }
 
 export type VideoModelRequest = {

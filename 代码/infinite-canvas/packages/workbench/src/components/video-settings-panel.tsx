@@ -1,5 +1,5 @@
-import { type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
-import { H3_VIDEO_SECONDS, type H3VideoSettings } from "@infinite-canvas/shared/model-execution";
+import { type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { H3_VIDEO_SECONDS, type H3InferenceKey, type H3VideoSettings } from "@infinite-canvas/shared/model-execution";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Slider } from "radix-ui";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
@@ -19,6 +19,10 @@ const resolutionOptions = [
     { value: "720", label: "720p" },
     { value: "1080", label: "1080p" },
 ];
+const h3Samplers: [string, string][] = [["", "方案默认"], ...[
+    "lcm", "euler", "piflow", "euler_ancestral", "res_multistep",
+    "dpmpp_2m", "dpmpp_2m_sde", "er_sde", "dpmpp_3m_sde",
+].map((name): [string, string] => [name, name])];
 
 export const videoResolutionOptions = resolutionOptions.map((item) => ({ value: item.value, label: item.label }));
 export const videoSizeOptions = videoRatioOptions.map((item) => ({ value: item.value, label: item.value === "auto" ? "自动" : item.value }));
@@ -35,6 +39,11 @@ type VideoSettingsPanelProps = {
 
 export function VideoSettingsPanel({ config, model, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
     const h3Mode = getH3VideoMode(config, model);
+    const h3Profile = config.h3Inference || (config.h3Quality === "anyflow" ? "anyflow" : "pika");
+    const defaultH3Steps = h3Profile === "anyflow" ? 4 : h3Profile === "base" ? 32
+        : !config.h3Inference && config.h3Quality === "high" ? 8 : 6;
+    const h3Value = (key: H3InferenceKey) => config[key] ?? "";
+    const updateH3Value = (key: H3InferenceKey) => (value: string) => onConfigChange(key, value);
     const range = h3Mode ? H3_VIDEO_SECONDS : videoSecondsRange;
     const seconds = Number(clampVideoSeconds(config.videoSeconds || "6", range));
     const videoMode = normalizeVideoModeValue(config.videoMode);
@@ -112,7 +121,21 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                     <details className="border-t pt-3" style={{ borderColor: theme.node.stroke }}>
                         <summary className="cursor-pointer text-sm font-medium">高级参数</summary>
                         <div className="mt-3 grid grid-cols-2 gap-3">
-                            <H3Select label="推理步数" value={config.h3Quality || "default"} options={[["anyflow", "AnyFlow · 4 步"], ["default", "Pika · 6 步"], ["high", "Pika · 8 步"]]} onChange={(value) => onConfigChange("h3Quality", value)} />
+                            <H3Select label="推理方案" value={h3Profile} options={[["pika", "Pika H3 Flex"], ["anyflow", "AnyFlow 2.0"], ["base", "原版 H3"]]}
+                                help="预设是一套配置，包含适配权重、采样器和默认步数。"
+                                onChange={updateH3Value("h3Inference")} />
+                            <H3Input label="采样步数" value={h3Value("h3Steps")} type="number" min={1} placeholder={`默认 ${defaultH3Steps}`}
+                                help="主模型更新潜变量的次数。留空使用方案默认调度。"
+                                onChange={updateH3Value("h3Steps")} />
+                            <H3Select label="主模型" value={h3Mode === "text" ? h3Value("h3Checkpoint") || "auto" : "auto"}
+                                options={h3Mode === "text" ? [["auto", "自动（FL2VA）"], ["fl2va", "FL2VA INT8"], ["ref2va", "Ref2VA INT8"]]
+                                    : [["auto", h3Mode === "frames" ? "FL2VA INT8" : "Ref2VA INT8"]]}
+                                help="加载的 H3 主权重决定可用的素材模式。选择原版 H3 则使用主权重直接推理。"
+                                onChange={updateH3Value("h3Checkpoint")} />
+                            <H3Select label="视频 VAE 解码" value={h3Value("h3VaeVideoDec")}
+                                options={[["", "默认（INT8）"], ["int8", "INT8"], ["int8:bf16", "INT8:BF16"], ["int4", "INT4（SM 86/89）"]]}
+                                help="把采样后的潜变量还原成画面。INT4 需要受支持的 Ampere 或 Ada GPU。"
+                                onChange={updateH3Value("h3VaeVideoDec")} />
                             <H3Select label="显存预算" value={config.h3VramBudget || "auto"} options={[["auto", "自动"], ...["6", "8", "12", "16"].map((gb): [string, string] => [gb + "gb", gb + " GB"])]} onChange={(value) => onConfigChange("h3VramBudget", value)} />
                             <label className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
                                 随机种子
@@ -124,6 +147,34 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                                 Spark 稀疏注意力
                             </label>
                         </div>
+                        <details className="mt-3 border-t pt-2">
+                            <summary className="cursor-pointer text-xs">采样、编码与输出</summary>
+                            <div className="mt-2 grid grid-cols-2 gap-3">
+                                <H3Select label="采样器" value={h3Value("h3Sampler")} options={h3Samplers}
+                                    help="决定每一步如何用主模型的预测更新潜变量。" onChange={updateH3Value("h3Sampler")} />
+                                <H3Input label="提示词引导 CFG" type="number" min={0} step="any" value={h3Value("h3Cfg")} placeholder="方案默认"
+                                    help="提高数值会加强提示词引导，过高也可能损伤自然度。" onChange={updateH3Value("h3Cfg")} />
+                                <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder="例如 12/3"
+                                    help="分别改变视频和音频在采样各步的噪声分布。" onChange={updateH3Value("h3Shift")} />
+                                {h3Profile !== "base" && <H3Input label="LoRA 强度" type="number" step="any" value={h3Value("h3LoraStrength")} placeholder="默认 1"
+                                    help="控制适配权重对主模型的影响，通常保持训练时使用的 1.0。" onChange={updateH3Value("h3LoraStrength")} />}
+                                <H3Input label="自定义噪声表" value={h3Value("h3Knots")} placeholder="例如 1,0.5,0"
+                                    help="数值在 0 到 1 间递减，以 0 结尾。三个数表示两步。" onChange={updateH3Value("h3Knots")} />
+                                <H3Select label="视频 VAE 编码" value={h3Value("h3VaeVideoEnc")}
+                                    options={[["", "Tela 默认"], ["int8", "INT8"], ["fp16", "FP16"]]}
+                                    help="把输入的首尾帧和视觉参考编码成潜变量。" onChange={updateH3Value("h3VaeVideoEnc")} />
+                                <H3Input label="MP4 压缩 CRF" type="number" min={0} max={51} value={h3Value("h3Crf")} placeholder="服务默认"
+                                    help="数值越小，压缩损失越少，文件通常越大。" onChange={updateH3Value("h3Crf")} />
+                                <H3Select label="MP4 像素格式" value={h3Value("h3PixFmt")}
+                                    options={[["", "默认（4:2:0）"], ["yuv420p", "4:2:0"], ["yuv444p", "4:4:4"]]}
+                                    help="4:2:0 播放兼容性更好，4:4:4 保留更多颜色细节。" onChange={updateH3Value("h3PixFmt")} />
+                            </div>
+                        </details>
+                        <details className="mt-3 text-xs text-muted-foreground">
+                            <summary className="cursor-pointer">LoRA 和预设说明</summary>
+                            <p className="mt-2">LoRA 是叠加到 H3 主模型上的适配权重。Pika 和 AnyFlow 用各自训练的权重，让 H3 能用较少步数生成视频。原版 H3 直接用主模型。</p>
+                            <p className="mt-2">预设会一起选定适配权重和采样默认值。你可以覆盖步数或解码精度。例如，多参考用 Ref2VA，选 AnyFlow、6 步和 INT8 解码。</p>
+                        </details>
                     </details>
                 </>
             ) : (
@@ -154,13 +205,26 @@ export function h3VideoModeLabel(mode: NonNullable<ReturnType<typeof getH3VideoM
     return { text: "文生视频", frames: "首尾帧", reference: "多参考" }[mode];
 }
 
-function H3Select({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+function H3Select({ label, value, options, help, onChange }: { label: string; value: string; options: [string, string][]; help?: string; onChange: (value: string) => void }) {
     return (
-        <label className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
+        <label title={help} className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
             {label}
             <select className="h-9 min-w-0 rounded-md border bg-popover px-2 text-sm text-popover-foreground" value={value} onChange={(event) => onChange(event.target.value)}>
                 {options.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
             </select>
+        </label>
+    );
+}
+
+function H3Input({ label, help, onChange, ...input }: Omit<ComponentProps<typeof Input>, "onChange"> & {
+    label: string;
+    help: string;
+    onChange: (value: string) => void;
+}) {
+    return (
+        <label title={help} className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
+            {label}
+            <Input {...input} onChange={(event) => onChange(event.target.value)} />
         </label>
     );
 }

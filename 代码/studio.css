@@ -2244,6 +2244,9 @@ kbd {
 }
 .adv-field input:focus { border-color: rgba(255, 94, 47, 0.4); }
 .adv-field .mini-select { height: 24px; max-width: none; background: rgba(8, 7, 6, 0.4); border-color: var(--line); }
+.adv-inference { margin: 8px 0; }
+.adv-inference summary { cursor: pointer; color: var(--text); font-size: 11px; }
+.adv-inference .adv-grid { margin-top: 6px; }
 .adv-check {
   display: flex;
   align-items: center;
