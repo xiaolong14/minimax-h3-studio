@@ -24,10 +24,11 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 GIB = 1024**3
 HASH_LOG_LOCK = Lock()
 DEFAULT_MIN_FREE_GIB = max(90, int(os.environ.get("TELA_MIN_FREE_GIB", "90")))
-TELA_VERSION = os.environ.get("TELA_VERSION", "v0.5.1")
-TELA_ARCHIVE_NAME = "tela-linux-x86_64.tar.gz"
+TELA_VERSION = os.environ.get("TELA_VERSION", "v0.5.8")
+TELA_ARCHIVE_NAME = "tela-linux-x86_64-cu134.tar.gz"
 TELA_RELEASE_DIGESTS = {
     "v0.5.1": "7bc1b9b867c69da75e1ee7537f43bc279816f87f3cc8e76def5c0985e9bd0b7b",
+    "v0.5.8": "ab84b6710b3d9aa44eea64bbae48359defa85a2e14bf0a6ed428a0d4b47b66b1",
 }
 TELA_ASSET = os.environ.get(
     "TELA_ASSET_URL",
@@ -339,6 +340,7 @@ def safe_extract_tar(archive_path: Path, target: Path) -> None:
 def tela_archive(root: Path) -> Path:
     expected = release_checksum(root)
     versioned_name = f"tela-linux-x86_64-{TELA_VERSION}.tar.gz"
+    versioned_cuda_name = f"tela-linux-x86_64-{TELA_VERSION}-cu134.tar.gz"
     cache_path = root / "downloads" / versioned_name
     explicit = os.environ.get("TELA_ASSET_PATH")
     if explicit:
@@ -347,7 +349,7 @@ def tela_archive(root: Path) -> Path:
         candidates = [cache_path]
         for directory in (PACKAGE_DIR / "resource", PACKAGE_DIR.parent / "resource", PACKAGE_DIR.parent):
             candidates.extend(directory / name for name in (
-                versioned_name, TELA_ARCHIVE_NAME, "tela-linux-x86_64 .tar.gz",
+                versioned_name, versioned_cuda_name, TELA_ARCHIVE_NAME, "tela-linux-x86_64 .tar.gz",
             ))
     for archive in candidates:
         if archive.is_file() and sha256_file(archive) == expected:
@@ -406,6 +408,33 @@ def check_tela_binary(binary: Path) -> None:
     if not re.search(rf"\bv?{re.escape(version)}\b", probe.stdout):
         raise RuntimeError(f"Tela 版本与 {TELA_VERSION} 不符：{probe.stdout.strip()}")
     print(f"[依赖] {probe.stdout.strip()}", flush=True)
+
+
+def patch_presets(binary: Path) -> None:
+    """让官方 Ref2VA 预设使用当前部署实际存在的 checkpoint 文件名。"""
+    ref2va = next(
+        (Path(relative).name for family, relative in MODEL_FILES if family == "diffusion_models" and "ref2va" in relative),
+        "",
+    )
+    if not ref2va:
+        return
+    preset_dir = binary.parent.parent / "presets"
+    for preset_name in ("default.txt", "anyflow2-ref2va.txt"):
+        preset = preset_dir / preset_name
+        if not preset.is_file():
+            continue
+        text = preset.read_text(encoding="utf-8")
+        hardcoded = next(
+            (line.split("=", 1)[1].strip() for line in text.splitlines() if line.startswith("checkpoint=")),
+            "",
+        )
+        if hardcoded == ref2va:
+            continue
+        lines = [f"checkpoint={ref2va}" if line.startswith("checkpoint=") else line for line in text.splitlines()]
+        if not any(line.startswith("checkpoint=") for line in lines):
+            lines.insert(0, f"checkpoint={ref2va}")
+        preset.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"[依赖] {preset_name} checkpoint 已对齐为：{ref2va}", flush=True)
 
 
 def install_python_dependencies(root: Path) -> tuple[Path, Path]:
@@ -700,6 +729,7 @@ def main() -> int:
 
     tela_bin = install_tela(root)
     check_tela_binary(tela_bin)
+    patch_presets(tela_bin)
     python_bin, bin_dir = install_python_dependencies(root)
     env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
     env["PATH"] = f"{tela_bin.parent}:{env['PATH']}"

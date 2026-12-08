@@ -159,7 +159,10 @@ MAX_PENDING_JOBS = int(os.environ.get("TELA_MAX_PENDING_JOBS", "1000"))
 if not 1 <= MAX_PENDING_JOBS <= 100_000:
     raise RuntimeError("TELA_MAX_PENDING_JOBS 必须在 1 至 100000 之间。")
 ALLOWED_FRAME_COUNTS = {73, 124, 209, 243, 362}
-PIKA_STEPS = {"default": 6, "high": 8, "anyflow": 4}
+PIKA_STEPS = {"default": 6, "high": 8, "anyflow": 4, "base": 32}
+# Pika H3 Flex 的默认六步使用 Tela 官方 default 预设中的固定 sigma 表。
+# FL2VA 没有单独随包提供 preset，因此启动 FL2VA 服务时复用这张官方表。
+PIKA_DEFAULT_KNOTS = "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0"
 ALLOWED_VRAM_BUDGETS = {"auto", "6gb", "8gb", "12gb", "16gb"}
 DEFAULT_VRAM_BUDGET = os.environ.get("TELA_VRAM_BUDGET", "auto").strip().lower()
 if DEFAULT_VRAM_BUDGET not in ALLOWED_VRAM_BUDGETS:
@@ -336,7 +339,7 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
     checkpoint = options.get("checkpoint", "auto")
     if mode != "text" and checkpoint != "auto" and CHECKPOINT_MODES[checkpoint] != mode:
         raise ValueError("首尾帧使用 FL2VA，多参考使用 Ref2VA。请选择与素材模式匹配的主模型。")
-    options.setdefault("inference", "anyflow" if quality == "anyflow" else "pika")
+    options.setdefault("inference", inference_profile_for_quality(quality))
     if options["inference"] == "base" and "lora_strength" in options:
         raise ValueError("原版 H3 方案不加载 LoRA。")
     for field, minimum, maximum in (("steps", 1, 2_147_483_647), ("crf", 0, 51)):
@@ -367,41 +370,97 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
 def inference_steps(options: dict, quality: str) -> int:
     if "knots" in options:
         return options["knots"].count(",")
-    profile = options.get("inference", "anyflow" if quality == "anyflow" else "pika")
+    profile = options.get("inference", inference_profile_for_quality(quality))
     return options.get("steps", {"pika": 8 if quality == "high" else 6, "anyflow": 4, "base": 32}[profile])
 
 
-def tela_model_args(mode: str, options: dict, quality: str) -> tuple[str, ...]:
+def inference_profile_for_quality(quality: str) -> str:
+    return {"anyflow": "anyflow", "base": "base"}.get(quality, "pika")
+
+
+def request_quality(request: dict) -> str:
+    if "quality" in request:
+        return request["quality"]
+    payload = request.get("payload", {})
+    preset = payload.get("preset")
+    if isinstance(preset, str) and preset.startswith("anyflow2-"):
+        return "anyflow"
+    return "high" if payload.get("steps") == PIKA_STEPS["high"] else "default"
+
+
+def has_inference_overrides(options: dict) -> bool:
+    """判断请求是否改写了官方 preset 的采样配置。"""
+    return any(key in {"steps", "sampler", "cfg", "shift", "knots", "lora_strength"} for key in options)
+
+
+def request_preset(mode: str, profile: str, options: dict, quality: str) -> str | None:
+    if has_inference_overrides(options):
+        return None
+    checkpoint = options.get("checkpoint", "auto")
+    uses_ref2va = checkpoint == "ref2va" or (checkpoint == "auto" and mode == "references")
+    if profile == "anyflow":
+        return "anyflow2-ref2va" if uses_ref2va else "anyflow2-t2va"
+    if profile == "pika" and uses_ref2va and quality == "default":
+        return "default"
+    return None
+
+
+def tela_model_args(mode: str, options: dict, quality: str, preset: str | None = None) -> tuple[str, ...]:
     model_mode = CHECKPOINT_MODES.get(options.get("checkpoint"), mode)
     config = MODE_CONFIG[model_mode]
-    profile = options.get("inference", "pika")
+    profile = options.get("inference", inference_profile_for_quality(quality))
+    # preset 是 /render 的请求级配置。使用官方 preset 时，serve 不传
+    # LoRA、采样器、CFG、shift 或步数，避免常驻值改变预设的音画调度。
     args = [
         "--checkpoint", config["checkpoint"],
         "--quant", "dit=int8",
         "--quant", f"vae-video-dec={options.get('vae_video_dec', 'int8')}",
-        "--lora", "none",
     ]
-    if profile == "pika":
-        args.extend(("--lora", f"{config['lora']}:{options.get('lora_strength', 1.0)}"))
-    elif profile == "anyflow":
-        variant = "ref2va" if model_mode == "references" else "t2va"
-        lora = f"anyflow2_h3_{variant}_33b_4step_bf16.safetensors"
-        args.extend(("--lora", f"{lora}:{options.get('lora_strength', 1.0)}:fold"))
+    if preset is None:
+        if profile == "pika":
+            # FL2VA 没有独立随包 preset，使用 Tela 官方 Pika LoRA 和
+            # 默认六步噪声表。显式填入六步也保留固定表，避免改用通用排程。
+            args.extend(("--lora", f"{config['lora']}:{options.get('lora_strength', 1.0)}"))
+            if "knots" in options:
+                args.extend(("--knots", options["knots"]))
+            elif options.get("steps") == PIKA_STEPS["default"]:
+                args.extend(("--knots", PIKA_DEFAULT_KNOTS))
+            elif "steps" not in options and quality != "high":
+                args.extend(("--knots", PIKA_DEFAULT_KNOTS))
+            elif "steps" in options:
+                args.extend(("--steps", str(inference_steps(options, quality))))
+            elif quality == "high":
+                args.extend(("--steps", str(PIKA_STEPS[quality])))
+        elif profile == "anyflow":
+            # 覆盖 AnyFlow 采样参数时展开与官方 preset 相同的适配器和默认值。
+            variant = "ref2va" if model_mode == "references" else "t2va"
+            args.extend((
+                "--lora", f"anyflow2_h3_{variant}_33b_4step_bf16.safetensors:{options.get('lora_strength', 1.0)}:fold",
+            ))
+            if "knots" in options:
+                args.extend(("--knots", options["knots"]))
+            else:
+                args.extend(("--steps", str(inference_steps(options, quality))))
+        else:
+            # 原版 H3 使用无 LoRA 的 32 步 Euler 配置。
+            if "knots" in options:
+                args.extend(("--knots", options["knots"]))
+            else:
+                args.extend(("--steps", str(inference_steps(options, quality))))
     if "vae_video_enc" in options:
         args.extend(("--quant", f"vae-video-enc={options['vae_video_enc']}"))
+    # 采样参数仅在当前请求没有交由官方 preset 托管时传给 serve。
+    # CRF 和像素格式只影响编码，可始终独立覆盖。
     defaults = {
-        "pika": {},
         "anyflow": {"sampler": "euler", "cfg": 1.0, "shift": "12/3"},
         "base": {"sampler": "euler", "cfg": 4.5, "shift": "6/3"},
-    }[profile]
-    for field in ("sampler", "cfg", "shift", "crf", "pix_fmt"):
-        value = options.get(field, defaults.get(field))
+    }.get(profile, {})
+    for field in (("sampler", "cfg", "shift") if preset is None else ()) + ("crf", "pix_fmt"):
+        value = options.get(field)
+        if value is None and preset is None:
+            value = defaults.get(field)
         if value is not None:
             args.extend(("--" + field.replace("_", "-"), str(value)))
-    if "knots" in options:
-        args.extend(("--knots", options["knots"]))
-    elif "steps" in options or "shift" in options or profile != "pika" or (options and quality == "high"):
-        args.extend(("--steps", str(inference_steps(options, quality))))
     return tuple(args)
 
 
@@ -500,7 +559,11 @@ class TelaProcessManager:
         raise RuntimeError(f"等待 Tela 就绪超时。最近日志如下：\n{self._tail_log()}")
 
     def ensure_mode(self, mode: str, spark: bool, vram_budget: str, job: RenderJob) -> None:
-        model_args = tela_model_args(mode, job.request.get("inference_options", {}), job.request.get("quality", "default"))
+        options = job.request.get("inference_options", {})
+        quality = job.request.get("quality", "default")
+        profile = options.get("inference", inference_profile_for_quality(quality))
+        preset = job.request.get("payload", {}).get("preset") or request_preset(mode, profile, options, quality)
+        model_args = tela_model_args(mode, options, quality, preset)
         if (
             self.process and self.process.poll() is None and self.model_args == model_args
             and self.spark == spark and self.vram_budget == vram_budget
@@ -604,9 +667,9 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
     audio_bundle = None
     with manager.lock:
         try:
-            quality = job.request.get("quality", "anyflow" if payload.get("preset") else "default")
-            profile = options.get("inference", "anyflow" if payload.get("preset") else "pika")
-            steps = inference_steps(options, quality) if options else payload.get("steps", PIKA_STEPS["default"])
+            quality = request_quality(job.request)
+            profile = options.get("inference", inference_profile_for_quality(quality))
+            steps = payload.get("steps", inference_steps(options, quality))
             steps_label = f"{profile} · {steps} 步 · 视频解码 {options.get('vae_video_dec', 'int8')}"
             print(f"[生成开始] {job.job_id} · {label} · {output_name} · {width}x{height} · {payload['frames']} 帧 · {steps_label} · 显存预算 {vram_budget}", flush=True)
             if keyframe:
@@ -624,7 +687,7 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     audio_bundle = output_path.with_suffix(".audio-refmod.safetensors")
                     audio_bundle.unlink(missing_ok=True)
                     manager.encode_audio_refs(job, audio_refs, audio_bundle)
-                    payload["options"] = [f"refmod={audio_bundle.as_posix()}"]
+                    payload["options"] = [*payload.get("options", []), f"refmod={audio_bundle.as_posix()}"]
             manager.ensure_mode(mode, spark, vram_budget, job)
             with JOBS_LOCK:
                 job.check_cancellation()
@@ -848,7 +911,7 @@ def studio_recipe(job: RenderJob) -> dict:
     return {
         "mode": mode, "prompt": payload["prompt"], "width": width, "height": height,
         "frames": payload["frames"], "seed": payload.get("seed", -1), "spark": request.get("spark", True),
-        "quality": request.get("quality", "anyflow" if payload.get("preset") else ("high" if payload.get("steps") == PIKA_STEPS["high"] else "default")),
+        "quality": request_quality(request),
         "inference_options": request.get("inference_options", {}),
         "vram_budget": request.get("vram_budget", DEFAULT_VRAM_BUDGET),
         "audio": payload.get("audio", "generate"), "assets": assets,
@@ -1261,8 +1324,9 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             raise ValueError("Spark 开关参数无效。")
         quality = data.get("quality", "default")
         if not isinstance(quality, str) or quality not in PIKA_STEPS:
-            raise ValueError("quality 须为 default（6 步）、high（8 步）或 anyflow（AnyFlow 2.0 四步）。")
+            raise ValueError("quality 须为 default（Pika 6 步）、high（Pika 8 步）、anyflow（AnyFlow 官方预设）或 base（原版 H3 32 步）。")
         inference_options = read_inference_options(data, mode, quality)
+        profile = inference_options.get("inference", inference_profile_for_quality(quality))
         vram_budget = data.get("vram_budget", DEFAULT_VRAM_BUDGET)
         if not isinstance(vram_budget, str) or vram_budget not in ALLOWED_VRAM_BUDGETS:
             raise ValueError("显存预算须为 auto、6gb、8gb、12gb 或 16gb。")
@@ -1276,14 +1340,14 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             "seed": seed,
             "audio": audio,
         }
-        # Tela 的默认六步使用固定 sigma 表，显式传 steps 会改用自动排程。
-        if not inference_options and quality == "high":
+        preset = request_preset(mode, profile, inference_options, quality)
+        if preset is not None:
+            # 官方 preset 同时负责适配器、采样器、CFG、shift 和步数。
+            # 这里不再把同一组参数重复写到 payload，避免 Tela 改用通用调度。
+            request_payload["preset"] = preset
+        if profile == "base" and not inference_options and quality == "base":
             request_payload["steps"] = PIKA_STEPS[quality]
-        elif not inference_options and quality == "anyflow":
-            # AnyFlow 2.0 四步蒸馏：文生视频用 T2VA 预设，图生/多参考用 Ref2VA 预设。
-            request_payload["preset"] = (
-                "anyflow2-t2va" if mode == "text" else "anyflow2-ref2va"
-            )
+        elif profile == "pika" and quality == "high" and not inference_options:
             request_payload["steps"] = PIKA_STEPS[quality]
         if first_frame not in (None, ""):
             request_payload["first_frame"] = self.resolve_upload(first_frame, "首帧", IMAGE_EXTENSIONS).as_posix()

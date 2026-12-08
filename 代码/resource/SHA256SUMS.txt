@@ -1,4 +1,5 @@
-997639d0bbf6cff6256c2b2c91576540352fcb3ae1336873b1f10cdf0c956c6c  libtela_w4a4-linux-x86_64.so
-7bc1b9b867c69da75e1ee7537f43bc279816f87f3cc8e76def5c0985e9bd0b7b  tela-linux-x86_64.tar.gz
-1311800bb30599fc33c626020c2c07e5d1cf1f9e74ef52665732d167adb976d1  tela-windows-x86_64.zip
-3ce6002e8739d289957d20be835940c1979f3002b893ba726480edb7e35e80d3  tela_w4a4-windows-x86_64.dll
+# Tela Linux x86_64 安装包（按版本）
+# 当前版本：v0.5.8 cu134
+ab84b6710b3d9aa44eea64bbae48359defa85a2e14bf0a6ed428a0d4b47b66b1  tela-linux-x86_64-v0.5.8-cu134.tar.gz
+# 旧版回滚：v0.5.1（cu128 无后缀包）
+7bc1b9b867c69da75e1ee7537f43bc279816f87f3cc8e76def5c0985e9bd0b7b  tela-linux-x86_64-v0.5.1.tar.gz

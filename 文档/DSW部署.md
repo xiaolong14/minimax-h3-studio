@@ -29,9 +29,9 @@ df -h /tmp
 
 ## 2. 放好安装包和配套代码
 
-服务器已有 **Tela v0.5.1** 的解压程序或安装包时，直接复用，只上传有改动的 Studio 文件。启动器先找运行目录内已安装的同版本程序，再查安装缓存、`/mnt/workspace/minimax/studio/resource/`、`/mnt/workspace/minimax/resource/` 和 `/mnt/workspace/minimax/`。支持官方文件名、带版本的 `tela-linux-x86_64-v0.5.1.tar.gz` 和本地备用包的 `tela-linux-x86_64 .tar.gz`。放在其他目录时可设置 `TELA_ASSET_PATH` 为服务器上的绝对文件路径。
+服务器已有 **Tela v0.5.8** 的解压程序或安装包时，直接复用，只上传有改动的 Studio 文件。启动器先找运行目录内已安装的同版本程序，再查安装缓存、`/mnt/workspace/minimax/studio/resource/`、`/mnt/workspace/minimax/resource/` 和 `/mnt/workspace/minimax/`。支持官方文件名、带 CUDA 构建的 `tela-linux-x86_64-cu134.tar.gz`、带版本的 `tela-linux-x86_64-v0.5.8.tar.gz` 和本地备用包的 `tela-linux-x86_64 .tar.gz`。放在其他目录时可设置 `TELA_ASSET_PATH` 为服务器上的绝对文件路径。
 
-缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.1 安装包并保留原包。[官方 Linux x86_64 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.1/tela-linux-x86_64.tar.gz)
+缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.8 cu134 安装包并保留原包。[官方 cu134 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.8/tela-linux-x86_64-cu134.tar.gz)
 
 把本地 `代码/` 中的九个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`doctor.sh`、`server.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
 
@@ -41,10 +41,11 @@ Tela 不随 Studio 代码提交，本地备用包和服务器上的安装位置�
 
 | 内容 | 位置 |
 |---|---|
-| 本地备用安装包 | `06-配套资产/代码/resource/tela-linux-x86_64 .tar.gz`（约 580 MiB，文件名中间有一个空格） |
+| 本地备用安装包（当前） | `06-配套资产/代码/resource/tela-linux-x86_64-v0.5.8-cu134.tar.gz`（约 460 MiB） |
+| 本地备用安装包（回滚） | `06-配套资产/代码/resource/tela-linux-x86_64-v0.5.1.tar.gz`（约 580 MiB） |
 | 本地校验文件 | `代码/resource/SHA256SUMS.txt` |
-| 服务器安装包缓存 | `/tmp/tela-h3-runtime/downloads/tela-linux-x86_64-v0.5.1.tar.gz` |
-| 解压后的 Tela | `/tmp/tela-h3-runtime/software/tela-v0.5.1/` 下的 `tela` 可执行文件 |
+| 服务器安装包缓存 | `/tmp/tela-h3-runtime/downloads/tela-linux-x86_64-v0.5.8.tar.gz`（cu134 包） |
+| 解压后的 Tela | `/tmp/tela-h3-runtime/software/tela-v0.5.8/` 下的 `tela` 可执行文件 |
 | Python 运行环境 | `/tmp/tela-h3-runtime/venv/` |
 | 模型权重 | `/tmp/tela-h3-runtime/models/` |
 | 生成成片 | `/tmp/tela-h3-runtime/output/` |
@@ -151,8 +152,8 @@ PY
 
 | 文件 | 字节数 | 大小 |
 |---|---:|---:|
-| `tela-linux-x86_64.tar.gz`（v0.5.1） | 608,283,809 | 580.10 MiB |
-| `SHA256SUMS.txt` | 371 | 371 B |
+| `tela-linux-x86_64-cu134.tar.gz`（v0.5.8） | 481,874,752 | 459.55 MiB |
+| `SHA256SUMS.txt` | 随 release 附带 | — |
 
 ## 4. 下载完成后启动页面
 
@@ -179,7 +180,7 @@ PY
 )
 ```
 
-看到「复用已校验的 Tela v0.5.1 安装包」时，启动器正在从服务器本地文件解压。已安装的同版本可执行文件会直接复用。
+看到「复用已校验的 Tela v0.5.8 安装包」时，启动器正在从服务器本地文件解压。已安装的同版本可执行文件会直接复用。
 
 之后启动器安装缺少的运行依赖。八个模型文件都存在时直接复用并启动，跳过 ModelScope 清单请求和权重读取。缺少模型时只获取下载所需的文件大小，并行下载缺失文件。下载中断会保留 `.part` 供下次续传；文件未达到完整字节数时会报错停止，不启动 Studio。准备完成后，从 Notebook 的 **7860 端口代理**打开页面，状态显示“待命 · 点击生成时加载”。首次点击生成才启动 Tela 并加载模型。更改预算、Spark 或主模型时会重启推理进程。文生与图生可复用同一 FL2VA 进程。
 
@@ -190,7 +191,7 @@ PY
 ### 已部署实例更新代码
 
 1. 等页面上的生成任务全部完成，更新期间暂停提交新任务。
-2. 在 Notebook 文件浏览器打开 `/mnt/workspace/minimax/studio/`，同步本次改动的代码。升级到 v0.5.1 时需要同步 `bootstrap.py`、`server.py`、`index.html`、`studio.js`。大包已有就直接复用。服务会沿用临时盘现有任务记录、素材和成片。
+2. 在 Notebook 文件浏览器打开 `/mnt/workspace/minimax/studio/`，同步本次改动的代码。升级到 v0.5.8 时需要同步 `bootstrap.py`、`server.py`、`index.html`、`studio.js`；使用 AnyFlow 四步时还要准备两个适配器到 `models/loras/`。大包已有就直接复用。服务会沿用临时盘现有任务记录、素材和成片。
 3. Studio 仍在 7860 运行时，从任意目录执行下面整块命令。它会先准备当前版本的 Tela，再复用现有 Python 环境、权重与任务库重启。首次启动或临时环境已清空时，使用本节上方的完整启动命令。
 
 ```bash
