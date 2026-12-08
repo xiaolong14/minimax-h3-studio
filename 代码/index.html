@@ -74,6 +74,19 @@
       </div>
     </header>
 
+    <!-- 运行环境提示条：缺什么、怎么补、现在能干什么；只提示不拦人 -->
+    <div class="env-banner" id="envBanner" hidden>
+      <span class="env-icon" id="envBannerIcon"><i class="bi bi-exclamation-triangle-fill"></i></span>
+      <div class="env-body">
+        <strong id="envBannerTitle">运行环境需要处理</strong>
+        <span id="envBannerDetail"></span>
+      </div>
+      <button class="env-action" type="button" id="envBannerOpen">怎么补</button>
+      <button class="icon-btn env-close" type="button" id="envBannerClose" aria-label="暂时隐藏提示">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
     <div class="workspace">
       <!-- 左侧创作记录 -->
       <aside class="rail" id="rail">
@@ -860,6 +873,30 @@
   </div>
 
   <div class="toast-container" id="toastContainer"></div>
+
+  <!-- 运行环境清单 -->
+  <div class="modal fade" id="envModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <div class="mono-label">RUNTIME CHECK</div>
+            <h5 class="modal-title">运行环境</h5>
+          </div>
+          <button type="button" class="icon-btn" data-bs-dismiss="modal" aria-label="关闭"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="modal-body">
+          <div class="env-summary" id="envSummary">正在检查运行环境…</div>
+          <div class="env-list" id="envList"></div>
+        </div>
+        <div class="modal-footer">
+          <span class="env-checked" id="envChecked"></span>
+          <button type="button" class="btn-quiet" id="envRecheck">重新检查</button>
+          <button type="button" class="btn-primary-app" data-bs-dismiss="modal">知道了</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script src="studio.js"></script>

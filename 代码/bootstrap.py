@@ -690,57 +690,20 @@ def ensure_data_paths(root: Path, relative_paths: list[str]) -> None:
             raise RuntimeError(f"数据目录 {path} 解析到受保护路径或安装目录之外，已停止执行。")
 
 
-def main() -> int:
-    if not sys.platform.startswith("linux") or not (Path("/proc/mounts").exists()):
-        raise RuntimeError("自动部署脚本面向 Linux x86_64 Notebook 服务器运行。")
-    if os.uname().machine.lower() not in {"x86_64", "amd64"}:
-        raise RuntimeError(f"当前架构 {os.uname().machine} 不在 Tela Linux x86_64 发布包支持范围。")
-    root = choose_data_root()
-    check_gpu_before_large_downloads()
-    env = os.environ.copy()
-    env.update({
-        "TELA_DATA_ROOT": str(root),
-        "TELA_MODELS": str(root / "models"),
-        "TELA_CACHE": str(root / "cache"),
-        "TELA_OUTPUT_DIR": str(root / "output"),
-        "TELA_UI_DATA": str(root),
-        "TELA_UI_HOST": env.get("TELA_UI_HOST", "0.0.0.0"),
-        "TELA_UI_PORT": env.get("TELA_UI_PORT", "7860"),
-        "TELA_API_URL": env.get("TELA_API_URL", "http://127.0.0.1:8765"),
-        "MODELSCOPE_CACHE": str(root / ".cache" / "modelscope"),
-        "MODELSCOPE_ENDPOINT": MODELSCOPE_BASE_URL,
-        "HF_HOME": str(root / ".cache" / "huggingface"),
-        "HF_HUB_CACHE": str(root / ".cache" / "huggingface" / "hub"),
-        "HUGGINGFACE_HUB_CACHE": str(root / ".cache" / "huggingface" / "hub"),
-        "TRANSFORMERS_CACHE": str(root / ".cache" / "transformers"),
-        "XDG_CACHE_HOME": str(root / ".cache"),
-    })
-    if is_protected_path(Path(env["TELA_DATA_ROOT"]).resolve()):
-        raise RuntimeError("最终数据路径落在已保护的持久化或数据盘，已停止执行。")
-    ensure_data_paths(root, [
-        "models", "cache", "output", ".cache", ".cache/modelscope",
-        ".cache/huggingface", ".cache/transformers", "venv", "software", "downloads", "logs",
-    ])
-    for key in (
-        "TELA_MODELS", "TELA_CACHE", "TELA_OUTPUT_DIR", "MODELSCOPE_CACHE",
-        "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "XDG_CACHE_HOME",
-    ):
-        Path(env[key]).mkdir(parents=True, exist_ok=True)
+def warn(message: str) -> None:
+    """缺依赖只记录并提示，不打断启动流程。"""
+    print(f"[警告] {message}", flush=True)
 
-    tela_bin = install_tela(root)
-    check_tela_binary(tela_bin)
-    patch_presets(tela_bin)
-    python_bin, bin_dir = install_python_dependencies(root)
-    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
-    env["PATH"] = f"{tela_bin.parent}:{env['PATH']}"
-    download_models(root)
 
-    log_dir = root / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    env["TELA_BIN"] = str(tela_bin)
-    env["TELA_LOG_PATH"] = str(log_dir / "tela.log")
-    run([str(tela_bin), "doctor", "--json"], env=env, cwd=root)
-    print(f"[网页] 启动 7860 端口页面，模型数据目录：{root}", flush=True)
+def fallback_root() -> Path:
+    root = Path(tempfile.mkdtemp(prefix="tela-h3-runtime-"))
+    warn(f"没有可用的数据盘，改用临时目录 {root}；重启后需要重新下载权重。")
+    return root
+
+
+def start_server(env: dict[str, str], python_bin: Path) -> int:
+    """启动页面服务并转发停止信号，这是唯一必须成功的步骤。"""
+    print(f"[网页] 启动 7860 端口页面，模型数据目录：{env['TELA_DATA_ROOT']}", flush=True)
     print("[推理服务] 点击生成时按需加载模型；释放显存会卸载当前推理服务。", flush=True)
     child = subprocess.Popen(
         [str(python_bin), str(PACKAGE_DIR / "server.py")],
@@ -763,9 +726,119 @@ def main() -> int:
     return child.wait()
 
 
+def main() -> int:
+    if not sys.platform.startswith("linux") or not Path("/proc/mounts").exists():
+        warn("当前不是 Linux 服务器环境，自动安装会跳过；页面仍会尝试启动。")
+    else:
+        try:
+            machine = os.uname().machine.lower()
+            if machine not in {"x86_64", "amd64"}:
+                warn(f"当前架构 {machine} 不在 Tela Linux x86_64 发布包支持范围，页面仍会启动。")
+        except (AttributeError, OSError) as error:
+            warn(f"无法读取 CPU 架构：{error}")
+
+    try:
+        root = choose_data_root()
+    except Exception as error:  # noqa: BLE001 - 磁盘问题不该拦住页面
+        warn(f"磁盘选择失败：{error}")
+        root = fallback_root()
+
+    env = os.environ.copy()
+    env.update({
+        "TELA_DATA_ROOT": str(root),
+        "TELA_MODELS": str(root / "models"),
+        "TELA_CACHE": str(root / "cache"),
+        "TELA_OUTPUT_DIR": str(root / "output"),
+        "TELA_UI_DATA": str(root),
+        "TELA_UI_HOST": env.get("TELA_UI_HOST", "0.0.0.0"),
+        "TELA_UI_PORT": env.get("TELA_UI_PORT", "7860"),
+        "TELA_API_URL": env.get("TELA_API_URL", "http://127.0.0.1:8765"),
+        "MODELSCOPE_CACHE": str(root / ".cache" / "modelscope"),
+        "MODELSCOPE_ENDPOINT": MODELSCOPE_BASE_URL,
+        "HF_HOME": str(root / ".cache" / "huggingface"),
+        "HF_HUB_CACHE": str(root / ".cache" / "huggingface" / "hub"),
+        "HUGGINGFACE_HUB_CACHE": str(root / ".cache" / "huggingface" / "hub"),
+        "TRANSFORMERS_CACHE": str(root / ".cache" / "transformers"),
+        "XDG_CACHE_HOME": str(root / ".cache"),
+    })
+    if is_protected_path(Path(env["TELA_DATA_ROOT"]).resolve()):
+        warn("最终数据路径落在已保护的持久化或数据盘，改用临时目录继续。")
+        root = fallback_root()
+        env["TELA_DATA_ROOT"] = str(root)
+        env["TELA_MODELS"] = str(root / "models")
+        env["TELA_UI_DATA"] = str(root)
+    try:
+        ensure_data_paths(root, [
+            "models", "cache", "output", ".cache", ".cache/modelscope",
+            ".cache/huggingface", ".cache/transformers", "venv", "software", "downloads", "logs",
+        ])
+        for key in (
+            "TELA_MODELS", "TELA_CACHE", "TELA_OUTPUT_DIR", "MODELSCOPE_CACHE",
+            "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE", "XDG_CACHE_HOME",
+        ):
+            Path(env[key]).mkdir(parents=True, exist_ok=True)
+    except Exception as error:  # noqa: BLE001
+        warn(f"创建运行目录失败：{error}，页面仍会启动。")
+
+    # 以下每一步失败都只警告：页面先起来，缺什么由页面顶部提示条告诉用户。
+    tela_bin: Path | None = None
+    download_allowed = True
+    try:
+        check_gpu_before_large_downloads()
+    except Exception as error:  # noqa: BLE001
+        download_allowed = False
+        warn(f"GPU 检查未通过，先不下载权重（页面照常启动）：{error}")
+
+    try:
+        tela_bin = install_tela(root)
+        check_tela_binary(tela_bin)
+        patch_presets(tela_bin)
+    except Exception as error:  # noqa: BLE001
+        warn(f"Tela 准备失败：{error}")
+        tela_bin = None
+
+    python_bin = Path(sys.executable)
+    bin_dir: Path | None = None
+    try:
+        python_bin, bin_dir = install_python_dependencies(root)
+    except Exception as error:  # noqa: BLE001
+        warn(f"Python 依赖准备失败，改用系统解释器：{error}")
+
+    if tela_bin is not None and download_allowed:
+        try:
+            download_models(root)
+        except Exception as error:  # noqa: BLE001
+            warn(f"权重下载未完成：{error}")
+    elif tela_bin is None:
+        warn("未安装 Tela，跳过权重下载。页面仍会启动，顶部提示条会列出缺失项。")
+    else:
+        warn("GPU 未就绪，跳过权重下载；环境就绪后重启即可自动补齐。")
+
+    log_dir = root / "logs"
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        warn(f"日志目录创建失败：{error}")
+    if tela_bin is not None:
+        env["TELA_BIN"] = str(tela_bin)
+    env["TELA_LOG_PATH"] = str(log_dir / "tela.log")
+    if bin_dir is not None:
+        env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+    if tela_bin is not None:
+        env["PATH"] = f"{tela_bin.parent}:{env['PATH']}"
+        try:
+            run([str(tela_bin), "doctor", "--json"], env=env, cwd=root)
+        except Exception as error:  # noqa: BLE001
+            warn(f"Tela 自检未通过，仍继续启动页面：{error}")
+
+    return start_server(env, python_bin)
+
+
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as error:
+    except SystemExit:
+        raise
+    except Exception as error:  # noqa: BLE001 - 兜底：把原因说清楚，不再静默退出
         print(f"\n[启动失败] {error}", file=sys.stderr, flush=True)
         raise SystemExit(1)

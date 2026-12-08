@@ -26,6 +26,8 @@ from urllib.request import Request, urlopen
 from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
+import applog
+import preflight
 from video_jobs import FINISHED_JOB_STATES, RenderJob, VideoJobs
 from video_api import (
     ASSET_SUFFIXES as ALLOWED_EXTENSIONS,
@@ -85,6 +87,55 @@ VENDOR_TYPES = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+
+# 日志：控制台和文件同写；旧代码里的 print 也通过 tee 落进同一个文件。
+LOG = applog.Log("studio")
+STUDIO_LOG_PATH = Path(os.environ.get("TELA_STUDIO_LOG") or DATA_ROOT / "logs" / "studio.log")
+applog.configure(level=os.environ.get("TELA_LOG_LEVEL", "info"))
+applog.attach_file(STUDIO_LOG_PATH)
+applog.attach_console()
+
+PREFLIGHT_LOCK = threading.Lock()
+PREFLIGHT_LAST_RUN = 0.0
+PREFLIGHT_MIN_INTERVAL = 3.0
+
+
+def refresh_preflight(*, force: bool = False, quiet: bool = False) -> dict:
+    """跑一次环境自检并返回结论；自检本身出错也不会影响服务。"""
+    global PREFLIGHT_LAST_RUN
+    with PREFLIGHT_LOCK:
+        if not force and PREFLIGHT_LAST_RUN and time.monotonic() - PREFLIGHT_LAST_RUN < PREFLIGHT_MIN_INTERVAL:
+            return preflight.snapshot()
+        PREFLIGHT_LAST_RUN = time.monotonic()
+    try:
+        result = preflight.run_checks(DATA_ROOT, ROOT, TELA_BIN)
+    except Exception as error:  # noqa: BLE001 - 自检失败只记录，不影响页面
+        LOG.exception("环境自检执行失败", error)
+        result = preflight.snapshot()
+        result = {**result, "fail_open": True}
+    if not quiet:
+        for item in result.get("items", []):
+            if item["level"] == "ok":
+                continue
+            line = f"{item['title']}｜{item['detail']}｜处理：{item['fix']}"
+            if item["level"] == "error":
+                LOG.warn(line, check=item["id"])
+            else:
+                LOG.info(line, check=item["id"])
+        usable = result.get("usable_modes") or []
+        LOG.info("可用模式", modes=",".join(usable) if usable else "暂无（页面可正常打开）")
+    return result
+
+
+def start_preflight_check() -> None:
+    """后台跑一次自检，不拖慢页面启动。"""
+    def runner() -> None:
+        try:
+            refresh_preflight(force=True)
+        except Exception as error:  # noqa: BLE001
+            LOG.exception("后台自检线程异常", error)
+
+    threading.Thread(target=runner, name="preflight", daemon=True).start()
 
 
 def save_api_key(api_key: str, instance_id: str) -> None:
@@ -483,6 +534,18 @@ class TelaProcessManager:
         except OSError:
             return "（暂无日志）"
 
+    def describe_failure(self, headline: str, job: RenderJob | None = None) -> RuntimeError:
+        """把启动失败翻成一句人话，同时把原始日志落盘，便于事后定位。"""
+        tail = self._tail_log()
+        exit_code = self.process.returncode if self.process is not None else None
+        LOG.error(headline, job=job.job_id if job else None, exit_code=exit_code, log=str(TELA_LOG_PATH))
+        for line in tail.splitlines()[-25:]:
+            LOG.warn("tela | " + line.strip(), job=job.job_id if job else None)
+        advice = preflight.explain_failure(tail)
+        detail = (advice or "推理服务没有正常启动。").replace("\n", "。")
+        # 页面气泡只放一行重点，完整日志留在文件里，供开发定位。
+        return RuntimeError(f"{headline}。{detail} 完整日志：{TELA_LOG_PATH}")
+
     def _stop(self) -> None:
         process = self.process
         if process is not None and process.poll() is None:
@@ -524,17 +587,28 @@ class TelaProcessManager:
             "--vram-budget", vram_budget,
             "--listen", "127.0.0.1:8765",
         ]
+        LOG.info("启动推理服务", job=job.job_id, vram_budget=vram_budget, spark=spark,
+                 args=" ".join(command[1:]))
         with TELA_LOG_PATH.open("ab") as log_file:
             with JOBS_LOCK:
                 job.check_cancellation()
-                self.process = subprocess.Popen(
-                    command,
-                    env=os.environ.copy(),
-                    cwd=DATA_ROOT,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
+                try:
+                    self.process = subprocess.Popen(
+                        command,
+                        env=os.environ.copy(),
+                        cwd=DATA_ROOT,
+                        stdout=log_file,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                except OSError as error:
+                    LOG.exception("Tela 推理程序无法执行", error, job=job.job_id, binary=str(TELA_BIN))
+                    raise RuntimeError(
+                        f"无法执行 Tela 推理程序：{TELA_BIN}\n"
+                        "Tela 可能没装好或没有执行权限。用 start.sh 启动会自动安装，"
+                        "手工部署可设置 TELA_BIN 指向已解压的 tela。"
+                    ) from error
+        LOG.info("推理服务进程已创建", job=job.job_id, pid=self.process.pid)
         self.spark = spark
         self.vram_budget = vram_budget
         self.model_args = model_args
@@ -543,20 +617,24 @@ class TelaProcessManager:
             with JOBS_LOCK:
                 job.check_cancellation()
             if self.process.poll() is not None:
+                failure = self.describe_failure("Tela 推理服务启动失败", job)
                 self._stop()
-                raise RuntimeError(f"Tela 启动失败。最近日志如下：\n{self._tail_log()}")
+                raise failure
             try:
                 with urlopen(health_url, timeout=3) as response:
                     health = json.loads(response.read().decode("utf-8"))
                 if health.get("ready"):
                     self.state = "ready"
+                    LOG.info("推理服务就绪", job=job.job_id, gpu=health.get("gpu"), model=model_args[1],
+                             vram_budget=vram_budget)
                     print(f"[推理服务] Tela 已就绪：{health.get('gpu', 'CUDA GPU')} · {model_args[1]} · 显存预算 {vram_budget}", flush=True)
                     return
             except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError):
                 pass
             time.sleep(2)
+        failure = self.describe_failure("等待 Tela 就绪超时", job)
         self._stop()
-        raise RuntimeError(f"等待 Tela 就绪超时。最近日志如下：\n{self._tail_log()}")
+        raise failure
 
     def ensure_mode(self, mode: str, spark: bool, vram_budget: str, job: RenderJob) -> None:
         options = job.request.get("inference_options", {})
@@ -725,9 +803,16 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                 JOBS.save(job)
             print(f"[生成完成] {job.job_id} · {output_name} · {response['wall_ms']} ms", flush=True)
         except Exception as error:
+            detail = str(error)
+            if not any("\u4e00" <= char <= "\u9fff" for char in detail):
+                # 底层英文报错翻成人话，原样保留在日志里。
+                friendly = preflight.explain_failure(detail)
+                if friendly:
+                    detail = f"{friendly}\n原始信息：{detail}"
+            LOG.error("生成失败", job=job.job_id, mode=mode, output=output_name, error=detail)
             with JOBS_LOCK:
                 if job.state != "cancelling":
-                    job.error = str(error)
+                    job.error = detail
                     job.state = "failed"
                     job.error_code = "generation_failed"
                     JOBS.save(job)
@@ -987,19 +1072,29 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             self.send_vendor(path.removeprefix("/vendor/"))
             return
         if self.path == "/api/health":
+            # 页面在线但推理服务没起来是常态（按需加载），这里始终返回 200，
+            # 用 state 区分状态，避免前端误报“服务未连接”。
             if TELA_MANAGER is None:
-                self.send_json(503, {"ok": False, "error": "Tela 服务管理器尚未启动。"})
-                return
-            payload = TELA_MANAGER.health()
+                payload = {"ok": True, "ready": False, "state": "starting", "renders": 0}
+            else:
+                payload = TELA_MANAGER.health()
             payload["data_root"] = str(DATA_ROOT)
             payload["memory"] = memory_status()
-            with JOBS_LOCK:
-                payload["pending_jobs"] = JOBS.pending()
+            jobs = globals().get("JOBS")
+            if jobs is not None:
+                with JOBS_LOCK:
+                    payload["pending_jobs"] = jobs.pending()
             try:
                 payload["disk_free_gib"] = shutil.disk_usage(DATA_ROOT).free / (1024**3)
             except OSError:
                 payload["disk_free_gib"] = None
+            payload["preflight"] = preflight.snapshot()
+            payload["log_path"] = str(STUDIO_LOG_PATH)
             self.send_json(200, payload)
+            return
+        if self.path == "/api/preflight":
+            self.send_json(200, refresh_preflight(force=True))
+            return
             return
         if self.path == "/api/video-config":
             self.send_json(200, {
@@ -1327,6 +1422,18 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             raise ValueError("quality 须为 default（Pika 6 步）、high（Pika 8 步）、anyflow（AnyFlow 官方预设）或 base（原版 H3 32 步）。")
         inference_options = read_inference_options(data, mode, quality)
         profile = inference_options.get("inference", inference_profile_for_quality(quality))
+        # 生成前先核对依赖：缺东西当场说清楚，不让用户排到队尾才发现白等。
+        blockers = preflight.blockers_for(mode, profile)
+        if blockers:
+            primary = next((item for item in blockers if item["level"] == "error"), blockers[0])
+            LOG.warn("提交被依赖检查拦下", mode=mode, profile=profile,
+                     blockers="; ".join(item["title"] for item in blockers))
+            return 409, {
+                "ok": False,
+                "code": "missing_dependency",
+                "error": f"{primary['title']}。{primary['detail']}。处理：{primary['fix']}",
+                "blockers": blockers,
+            }
         vram_budget = data.get("vram_budget", DEFAULT_VRAM_BUDGET)
         if not isinstance(vram_budget, str) or vram_budget not in ALLOWED_VRAM_BUDGETS:
             raise ValueError("显存预算须为 auto、6gb、8gb、12gb 或 16gb。")
@@ -1474,66 +1581,156 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             self.wfile.write(thumbnail)
 
 
+def rebind_data_root(root: Path) -> None:
+    """运行目录不可用时切到备用目录，同步所有派生的路径。"""
+    global DATA_ROOT, UPLOAD_DIR, OUTPUT_DIR, JOBS_PATH, JOBS_LOCK_PATH, API_KEY_PATH
+    global TELA_LOG_PATH, STUDIO_LOG_PATH
+    DATA_ROOT = root.resolve()
+    UPLOAD_DIR = DATA_ROOT / "input"
+    OUTPUT_DIR = DATA_ROOT / "output"
+    JOBS_PATH = DATA_ROOT / "jobs.sqlite3"
+    JOBS_LOCK_PATH = DATA_ROOT / "jobs.lock"
+    API_KEY_PATH = DATA_ROOT / ".tela-video-api-key.json"
+    if not os.environ.get("TELA_LOG_PATH"):
+        TELA_LOG_PATH = DATA_ROOT / "logs" / "tela.log"
+    if not os.environ.get("TELA_STUDIO_LOG"):
+        STUDIO_LOG_PATH = DATA_ROOT / "logs" / "studio.log"
+        applog.attach_file(STUDIO_LOG_PATH)
+    LOG.warn("已切换运行目录", path=str(DATA_ROOT))
+
+
+def open_jobs(path: Path):
+    """打开任务库；失败时逐级降级，最终保证页面还有库可用。"""
+    try:
+        return VideoJobs(path)
+    except Exception as error:  # noqa: BLE001 - 队列失败不该拦住页面
+        LOG.exception("任务库打开失败，改用临时库", error, path=str(path))
+    try:
+        fallback = Path(tempfile.mkdtemp(prefix="tela-jobs-")) / "jobs.sqlite3"
+        LOG.warn("任务库降级到临时目录", path=str(fallback))
+        return VideoJobs(fallback)
+    except Exception as error:  # noqa: BLE001
+        LOG.exception("临时任务库仍不可用，改用内存库", error)
+    return VideoJobs(":memory:")
+
+
+def bind_server(host: str, port: int) -> tuple[ThreadingHTTPServer, int]:
+    """端口被占时顺延，实在不行交给系统分配，保证页面能打开。"""
+    for offset in range(10):
+        candidate = port + offset
+        try:
+            return ThreadingHTTPServer((host, candidate), TelaPageHandler), candidate
+        except OSError as error:
+            LOG.warn("端口不可用，尝试下一个", port=candidate, error=str(error))
+    server = ThreadingHTTPServer((host, 0), TelaPageHandler)
+    LOG.warn("端口全部被占，交由系统分配", port=server.server_address[1])
+    return server, server.server_address[1]
+
+
 def main() -> None:
     global TELA_MANAGER, JOBS, SHUTTING_DOWN
-    ensure_temp_paths()
-    initialize_api_key()
+    print(f"[页面服务] 日志文件：{STUDIO_LOG_PATH}", flush=True)
+    LOG.info("Studio 启动", data_root=str(DATA_ROOT), code_root=str(ROOT))
+
+    # 目录、密钥、队列、端口逐项兜底：任何一项坏掉都只降级，不退出。
+    try:
+        ensure_temp_paths()
+    except Exception as error:  # noqa: BLE001
+        LOG.exception("运行目录校验失败，改用临时目录继续", error, path=str(DATA_ROOT))
+        rebind_data_root(Path(tempfile.mkdtemp(prefix="tela-h3-ui-")))
+        try:
+            ensure_temp_paths()
+        except Exception as inner:  # noqa: BLE001
+            LOG.exception("临时目录也没准备好，继续以只读方式提供页面", inner)
+    try:
+        initialize_api_key()
+    except Exception as error:  # noqa: BLE001
+        LOG.exception("API Key 初始化失败，沿用默认值", error)
+
     TELA_MANAGER = TelaProcessManager()
     host = os.environ.get("TELA_UI_HOST", "0.0.0.0")
-    port = int(os.environ.get("TELA_UI_PORT", "7860"))
+    try:
+        port = int(os.environ.get("TELA_UI_PORT", "7860"))
+    except ValueError:
+        LOG.warn("TELA_UI_PORT 不是数字，改用 7860")
+        port = 7860
     server = None
     worker = None
     queue_lock = None
     queue = None
+
     def stop_on_signal(_signal, _frame):
         raise KeyboardInterrupt()
 
     signal.signal(signal.SIGTERM, stop_on_signal)
+    signal.signal(signal.SIGINT, stop_on_signal)
     try:
-        server = ThreadingHTTPServer((host, port), TelaPageHandler)
+        server, port = bind_server(host, port)
         if os.name == "posix":
             import fcntl
 
-            queue_lock = JOBS_LOCK_PATH.open("a")
             try:
+                queue_lock = JOBS_LOCK_PATH.open("a")
                 fcntl.flock(queue_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise RuntimeError("此运行目录已有一个 Studio 在处理任务。") from error
-        JOBS = queue = VideoJobs(JOBS_PATH)
-        for job in JOBS.restart():
-            output = Path(job.request["payload"]["out"])
-            for path in (output, output.with_suffix(".part.mp4"), output.with_suffix(".tail.png"),
-                         output.with_suffix(".audio-refmod.safetensors")):
-                cleanup_job_file(job.job_id, path)
-            for upload in job.owned_uploads:
-                cleanup_job_file(job.job_id, Path(upload))
-        worker = threading.Thread(target=work_queue, name="tela-render")
+            except BlockingIOError:
+                LOG.warn("同一运行目录已有另一个 Studio 在跑，本实例仍会启动，但请避免同时使用",
+                         path=str(JOBS_LOCK_PATH))
+            except OSError as error:
+                LOG.exception("任务锁不可用，跳过互斥保护", error, path=str(JOBS_LOCK_PATH))
+        JOBS = queue = open_jobs(JOBS_PATH)
+        try:
+            for job in JOBS.restart():
+                output = Path(job.request["payload"]["out"])
+                for path in (output, output.with_suffix(".part.mp4"), output.with_suffix(".tail.png"),
+                             output.with_suffix(".audio-refmod.safetensors")):
+                    cleanup_job_file(job.job_id, path)
+                for upload in job.owned_uploads:
+                    cleanup_job_file(job.job_id, Path(upload))
+        except Exception as error:  # noqa: BLE001 - 中断恢复失败不影响新任务
+            LOG.exception("中断任务恢复失败，跳过清理", error)
+        worker = threading.Thread(target=work_queue, name="tela-render", daemon=True)
         worker.start()
+        start_preflight_check()
         print(f"[页面服务] http://{host}:{port}", flush=True)
         print(f"[页面服务] 输入与视频临时目录：{DATA_ROOT}", flush=True)
         print(f"[页面服务] Tela API：{TELA_URL}", flush=True)
+        LOG.info("页面服务已监听", url=f"http://{host}:{port}")
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n[页面服务] 收到停止信号。", flush=True)
+    except Exception as error:  # noqa: BLE001 - 兜底：记录后正常退出，不留半死进程
+        LOG.exception("页面服务异常退出", error)
+        raise
     finally:
+        LOG.info("Studio 停止")
         if server is not None:
-            server.server_close()
-        if worker is not None:
+            try:
+                server.server_close()
+            except OSError:
+                pass
+        if worker is not None and JOBS is not None:
             with JOBS_LOCK:
                 SHUTTING_DOWN = True
                 if ACTIVE_JOB is not None:
                     try:
                         cancel_job(ACTIVE_JOB, restarting=True)
                     except (OSError, subprocess.SubprocessError) as error:
-                        print(f"[服务停止失败] {ACTIVE_JOB.job_id} · {error}", flush=True)
+                        LOG.exception("停止当前任务失败", error, job=ACTIVE_JOB.job_id)
                 JOBS_LOCK.notify_all()
-            worker.join()
-        with TELA_MANAGER.lock:
-            TELA_MANAGER._stop()
+            worker.join(timeout=30)
+        if TELA_MANAGER is not None:
+            with TELA_MANAGER.lock:
+                TELA_MANAGER._stop()
         if queue is not None:
-            queue.db.close()
+            try:
+                queue.db.close()
+            except Exception:  # noqa: BLE001
+                pass
         if queue_lock is not None:
-            queue_lock.close()
+            try:
+                queue_lock.close()
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

@@ -980,6 +980,20 @@
     }
 
     var session = currentSession();
+    /* 生成前先查依赖：缺什么当场说清楚，不让用户排队十几分钟后才发现白等 */
+    var blocked = envBlockReason(state.mode, payload);
+    if (blocked) {
+      session.messages.push({
+        id: uid('message'), role: 'assistant', ts: Date.now(), state: 'failed', error: blocked
+      });
+      touchSession(session);
+      saveStore();
+      renderChat(true);
+      renderSessions();
+      scrollChat(true);
+      toast('缺少运行依赖，任务未提交', 'error');
+      return;
+    }
     var requestBody = {
       mode: state.mode, prompt: payload.prompt, width: payload.width, height: payload.height,
       frames: payload.frames, seed: payload.seed, spark: payload.spark,
@@ -1814,6 +1828,7 @@
     }
     if (data.data_root) $('dataPath').textContent = data.data_root;
     if (Number.isFinite(data.disk_free_gib)) $('diskFree').textContent = data.disk_free_gib.toFixed(1) + ' GiB';
+    renderEnvBanner(data.preflight);
     $('renderCount').textContent = (data.renders || 0) + ' 次生成';
     setMeter('vram', (data.vram_total_mb - data.vram_free_mb) / 1024, data.vram_total_mb / 1024);
     var memory = data.memory;
@@ -1842,6 +1857,129 @@
       setMeter('vram');
       setMeter('ram');
     }
+  }
+
+  /* ============================================================
+     运行环境提示
+     缺依赖只提示，不禁用任何按钮：页面照常可用。
+     ============================================================ */
+  var preflightData = null;
+  var ENV_HIDE_KEY = 'h3-studio-env-hidden';
+  var ENV_LEVEL_TEXT = { error: '缺依赖', warn: '注意', ok: '正常' };
+
+  /** 只保留需要用户处理的项；silent 项只进清单，不触发顶部横幅 */
+  function envIssues(data) {
+    return ((data && data.items) || []).filter(function (item) {
+      return item.level !== 'ok' && !item.silent;
+    });
+  }
+
+  /** 关掉横幅后，只有问题集合变化才重新出现 */
+  function envSignature(issues) {
+    return issues.map(function (item) { return item.id + ':' + item.level; }).join('|');
+  }
+
+  function envHidden(signature) {
+    try { return Boolean(signature) && localStorage.getItem(ENV_HIDE_KEY) === signature; } catch (error) { return false; }
+  }
+
+  function envHide(signature) {
+    try { localStorage.setItem(ENV_HIDE_KEY, signature || ''); } catch (error) { /* 隐私模式下忽略 */ }
+  }
+
+  /** 顶部提示条：缺什么、怎么补、现在能干什么 */
+  function renderEnvBanner(data) {
+    if (!data || !data.items) return;
+    preflightData = data;
+    var banner = $('envBanner');
+    if (!banner) return;
+    var issues = envIssues(data);
+    if (!issues.length) {
+      banner.hidden = true;
+      banner.dataset.signature = '';
+      return;
+    }
+    var errors = issues.filter(function (item) { return item.level === 'error'; });
+    var modes = (data.usable_modes || []).map(function (mode) { return MODE_NAME[mode] || mode; });
+    var title = errors.length
+      ? (errors.length === 1 ? errors[0].title : errors.length + ' 项依赖缺失，部分生成不可用')
+      : (issues.length === 1 ? issues[0].title : issues.length + ' 项需要注意');
+    /* 顶栏一次说清三件事：缺什么、怎么补、现在能干什么 */
+    var parts = [];
+    if (errors.length) {
+      if (errors[0].detail) parts.push(errors[0].detail.split('；')[0]);
+      if (errors[0].fix) parts.push('处理：' + errors[0].fix.split('；')[0]);
+    }
+    parts.push(modes.length ? '当前可用：' + modes.join('、') : '生成暂不可用，其余功能正常');
+    $('envBannerTitle').textContent = title;
+    $('envBannerDetail').textContent = parts.join(' · ');
+    banner.classList.toggle('is-warn', errors.length === 0);
+    $('envBannerIcon').innerHTML = '<i class="bi ' +
+      (errors.length ? 'bi-exclamation-triangle-fill' : 'bi-info-circle-fill') + '"></i>';
+    banner.dataset.signature = envSignature(issues);
+    banner.hidden = envHidden(banner.dataset.signature);
+  }
+
+  /** 清单：每项写清现状、影响、怎么补 */
+  function renderEnvList(data) {
+    var list = $('envList');
+    if (!list) return;
+    var items = (data && data.items) || [];
+    list.replaceChildren.apply(list, items.map(function (item) {
+      var box = node('div', 'env-item');
+      var head = node('div', 'env-item-head');
+      head.append(node('span', 'env-level is-' + item.level, ENV_LEVEL_TEXT[item.level] || item.level));
+      head.append(node('span', 'env-item-title', item.title));
+      box.append(head);
+      if (item.detail) box.append(node('div', 'env-item-detail', item.detail));
+      if (item.fix) box.append(node('div', 'env-item-fix', item.fix));
+      return box;
+    }));
+    var errors = items.filter(function (item) { return item.level === 'error'; }).length;
+    var warns = items.filter(function (item) { return item.level === 'warn'; }).length;
+    var modes = ((data && data.usable_modes) || []).map(function (mode) { return MODE_NAME[mode] || mode; });
+    $('envSummary').textContent = '缺 ' + errors + ' 项、注意 ' + warns + ' 项 · ' +
+      (modes.length ? '可用：' + modes.join('、') : '暂不能生成，其余功能正常') +
+      ' · 服务照常运行，不影响打开页面。';
+    $('envChecked').textContent = data && data.checked_at_text ? '检查于 ' + data.checked_at_text : '';
+  }
+
+  /** 重新自检 */
+  async function refreshEnvCheck() {
+    $('envSummary').textContent = '正在重新检查运行环境…';
+    try {
+      var data = await api('/api/preflight', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      renderEnvBanner(data);
+      renderEnvList(data);
+    } catch (error) {
+      $('envSummary').textContent = '检查失败：' + error.message;
+    }
+  }
+
+  function openEnvModal() {
+    renderEnvList(preflightData);
+    bootstrap.Modal.getOrCreateInstance($('envModal')).show();
+    if (!preflightData || !(preflightData.items || []).length) refreshEnvCheck();
+  }
+
+  /** 生成前的本地拦截：缺什么当场说，不让人白等 */
+  function envBlockReason(mode, payload) {
+    if (!preflightData || preflightData.fail_open) return '';
+    var usable = preflightData.usable_modes || [];
+    if (usable.indexOf(mode) < 0) {
+      var unusable = (preflightData.unusable || {})[mode];
+      if (unusable) return (MODE_NAME[mode] || mode) + '暂不可用：' + unusable.reason + '。处理：' + unusable.fix;
+      return (MODE_NAME[mode] || mode) + '暂不可用，运行环境还没就绪。';
+    }
+    var profile = (payload && payload.inferenceOptions && payload.inferenceOptions.inference) ||
+      (payload && payload.quality);
+    if (profile === 'anyflow') {
+      var anyflow = (preflightData.items || []).find(function (item) { return item.id === 'models_anyflow'; });
+      if (anyflow && anyflow.level !== 'ok') {
+        return 'AnyFlow 档位缺少适配器：' + anyflow.detail + '。处理：' + anyflow.fix;
+      }
+    }
+    return '';
   }
 
   /** 读取 API 接入配置 */
@@ -1980,6 +2118,18 @@
      事件绑定
      ============================================================ */
   function bindEvents() {
+    /* ---- 运行环境提示（页面可能被旧版 HTML 打开，元素缺失时跳过） ---- */
+    var envOpen = $('envBannerOpen'), envCloseBtn = $('envBannerClose'), envRecheckBtn = $('envRecheck');
+    if (envOpen) envOpen.addEventListener('click', openEnvModal);
+    if (envCloseBtn) {
+      envCloseBtn.addEventListener('click', function () {
+        var banner = $('envBanner');
+        envHide(banner.dataset.signature);
+        banner.hidden = true;
+      });
+    }
+    if (envRecheckBtn) envRecheckBtn.addEventListener('click', refreshEnvCheck);
+
     /* ---- 左栏 ---- */
     $('sessionList').addEventListener('click', function (event) {
       if (event.target.closest('.session-more')) return;

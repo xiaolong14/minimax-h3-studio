@@ -1951,6 +1951,97 @@ kbd {
 .toast-app.is-error i { color: var(--danger); }
 
 /* ============================================================
+   运行环境提示条与清单
+   ============================================================ */
+.env-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 8px 16px;
+  background: linear-gradient(90deg, rgba(255, 107, 92, 0.16), rgba(255, 107, 92, 0.04) 70%, transparent);
+  border-bottom: 1px solid rgba(255, 107, 92, 0.32);
+  font-size: 11.5px;
+  color: var(--text);
+}
+.env-banner[hidden] { display: none; }
+.env-banner.is-warn {
+  background: linear-gradient(90deg, var(--brass-soft), transparent 70%);
+  border-bottom-color: rgba(216, 177, 121, 0.32);
+}
+.env-icon { display: inline-flex; align-items: center; font-size: 13px; color: var(--danger); }
+.env-banner.is-warn .env-icon { color: var(--brass); }
+.env-body { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.env-body strong { font-size: 12px; font-weight: 600; }
+.env-body span { color: var(--text-2); }
+.env-action {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.env-action:hover { border-color: var(--ember-line); color: var(--ember); }
+.env-close { flex: 0 0 auto; width: 24px; height: 24px; font-size: 11px; }
+
+.env-summary { margin-bottom: 10px; font-size: 12px; color: var(--text-2); }
+.env-list { display: flex; flex-direction: column; gap: 8px; }
+.env-item {
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.env-item-head { display: flex; align-items: center; gap: 8px; }
+.env-level {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  border-radius: 4px;
+}
+.env-level.is-error { color: var(--danger); background: rgba(255, 107, 92, 0.12); }
+.env-level.is-warn { color: var(--brass); background: var(--brass-soft); }
+.env-level.is-ok { color: var(--teal); background: rgba(142, 201, 180, 0.12); }
+.env-item-title { font-size: 12px; font-weight: 600; color: var(--text); }
+.env-item-detail {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+  word-break: break-word;
+}
+.env-item-fix { margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--text-2); }
+.env-item-fix::before {
+  content: "怎么补 · ";
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: var(--ember);
+}
+.env-checked { margin-right: auto; font-family: var(--font-mono); font-size: 8.5px; color: var(--dim); }
+
+:root[data-theme="light"] .env-banner {
+  background: linear-gradient(90deg, rgba(192, 69, 52, 0.12), rgba(192, 69, 52, 0.03) 70%, transparent);
+  border-bottom-color: rgba(192, 69, 52, 0.28);
+}
+:root[data-theme="light"] .env-banner.is-warn {
+  background: linear-gradient(90deg, var(--brass-soft), transparent 70%);
+  border-bottom-color: rgba(153, 106, 36, 0.28);
+}
+
+@media (max-width: 760px) {
+  .env-banner { flex-wrap: wrap; padding: 8px 10px; }
+  .env-body span { display: none; }
+  .env-action { margin-left: 22px; }
+}
+
+/* ============================================================
    响应式
    ============================================================ */
 @media (max-width: 1439px) {
