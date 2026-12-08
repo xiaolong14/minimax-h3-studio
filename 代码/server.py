@@ -70,6 +70,19 @@ PAGE_FILES = {
     "/studio.css": ("studio.css", "text/css"),
     "/studio.js": ("studio.js", "text/javascript"),
 }
+VENDOR_DIR = ROOT / "vendor"
+VENDOR_TYPES = {
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
 
 
 def save_api_key(api_key: str, instance_id: str) -> None:
@@ -743,6 +756,27 @@ class TelaPageHandler(BaseHTTPRequestHandler):
     def send_json(self, status: int, value: object) -> None:
         self.send_bytes(status, json_bytes(value), "application/json; charset=utf-8")
 
+    def send_vendor(self, relative: str) -> None:
+        """发送 vendor 目录下的前端依赖，限制在工作区内并校验扩展名。"""
+        parts = PurePosixPath(relative).parts
+        if not parts or ".." in parts:
+            self.send_json(404, {"ok": False, "error": "找不到请求的静态资源。"})
+            return
+        target = (VENDOR_DIR.joinpath(*parts)).resolve()
+        try:
+            target.relative_to(VENDOR_DIR.resolve())
+        except ValueError:
+            self.send_json(404, {"ok": False, "error": "找不到请求的静态资源。"})
+            return
+        mime = VENDOR_TYPES.get(target.suffix.lower())
+        if mime is None:
+            self.send_json(404, {"ok": False, "error": "找不到请求的静态资源。"})
+            return
+        try:
+            self.send_bytes(200, target.read_bytes(), mime)
+        except OSError:
+            self.send_json(404, {"ok": False, "error": "找不到请求的静态资源。"})
+
     def read_body(self, limit: int) -> bytes:
         raw_length = self.headers.get("Content-Length", "")
         if not raw_length.isdigit():
@@ -767,6 +801,9 @@ class TelaPageHandler(BaseHTTPRequestHandler):
                 self.send_bytes(200, (ROOT / filename).read_bytes(), f"{mime}; charset=utf-8")
             except OSError as error:
                 self.send_json(500, {"ok": False, "error": f"无法读取页面文件：{error}"})
+            return
+        if path.startswith("/vendor/"):
+            self.send_vendor(path.removeprefix("/vendor/"))
             return
         if self.path == "/api/health":
             if TELA_MANAGER is None:
