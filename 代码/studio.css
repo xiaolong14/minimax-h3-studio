@@ -3005,7 +3005,7 @@ kbd {
 .ui-select-menu {
   min-width: 230px;
   max-width: 320px;
-  max-height: 300px;
+  max-height: min(420px, calc(100vh - 210px));
   padding: 4px;
   margin: 4px 0 0;
   overflow-y: auto;
