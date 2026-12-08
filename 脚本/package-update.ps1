@@ -35,6 +35,17 @@ $AssetRoot = Split-Path -Parent $ScriptDir
 $CodeRoot = Join-Path $AssetRoot "代码"
 $CanvasRoot = Join-Path $CodeRoot "infinite-canvas"
 $DocsRoot = Join-Path $AssetRoot "文档"
+$PackageRevision = "unknown"
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $GitRevision = & git -C $AssetRoot rev-parse --short HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $GitRevision) {
+        $PackageRevision = ([string]$GitRevision).Trim()
+        $GitChanges = & git -C $AssetRoot status --porcelain --untracked-files=normal -- "代码" "文档" "README.md" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $GitChanges) {
+            $PackageRevision += "-dirty"
+        }
+    }
+}
 
 if (-not (Test-Path -LiteralPath $CodeRoot)) {
     throw "找不到代码目录：$CodeRoot"
@@ -179,6 +190,12 @@ foreach ($name in $StudioFiles) {
 
 Add-PackageTree -Root (Join-Path $CodeRoot "vendor") -Prefix "代码/vendor"
 
+$RequiredStudioFiles = $StudioFiles | ForEach-Object { "代码/$_" }
+$MissingStudioFiles = $RequiredStudioFiles | Where-Object { $Files.RelativePath -notcontains $_ }
+if ($MissingStudioFiles) {
+    throw ("更新包缺少 H3 Studio 文件，已中止：`n{0}" -f ($MissingStudioFiles -join "`n"))
+}
+
 # ---------- 次元创作源码 ----------
 if (Test-Path -LiteralPath $CanvasRoot) {
     $CanvasRootFiles = @(
@@ -271,9 +288,9 @@ if ($MissingRequired) {
 
 # ---------- 生成 ZIP ----------
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$Stamp = Get-Date -Format "yyyyMMdd-HHmm"
-$ZipPath = Join-Path $OutputDir "次元创作-代码更新-$Stamp.zip"
-$ManifestPath = Join-Path $OutputDir "次元创作-代码更新-$Stamp.txt"
+$Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$ZipPath = Join-Path $OutputDir "次元创作-H3-代码更新-$PackageRevision-$Stamp.zip"
+$ManifestPath = Join-Path $OutputDir "次元创作-H3-代码更新-$PackageRevision-$Stamp.txt"
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -286,11 +303,13 @@ function New-PackageManifest {
     param(
         [int]$FileCount,
         [long]$SourceBytes,
-        [string[]]$TopLevel
+        [string[]]$TopLevel,
+        [string]$Revision
     )
 
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add("次元创作 · 代码与文档更新包")
+    $lines.Add("源码版本：$Revision")
     $lines.Add("生成时间：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
     $lines.Add("文件数量：$FileCount")
     $lines.Add("解压后大小：{0:N1} MB" -f ($SourceBytes / 1MB))
@@ -321,7 +340,7 @@ if ($IncludeAssets) {
     $TopLevel += "素材/                 Logo、截图等设计素材"
 }
 
-$Manifest = New-PackageManifest -FileCount $Files.Count -SourceBytes $TotalBytes -TopLevel $TopLevel
+$Manifest = New-PackageManifest -FileCount $Files.Count -SourceBytes $TotalBytes -TopLevel $TopLevel -Revision $PackageRevision
 
 $Archive = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
@@ -379,7 +398,39 @@ finally {
     (New-Object System.Text.UTF8Encoding($false))
 )
 
+$RequiredArchivePaths = @($RequiredStudioFiles) + @(
+    "代码/infinite-canvas/package.json",
+    "代码/infinite-canvas/pnpm-lock.yaml"
+)
+$ArchiveCheck = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+try {
+    $ArchivePaths = @($ArchiveCheck.Entries | ForEach-Object { $_.FullName })
+    $MissingArchivePaths = $RequiredArchivePaths | Where-Object { $ArchivePaths -notcontains $_ }
+    if ($MissingArchivePaths) {
+        throw ("ZIP 缺少关键更新文件：`n{0}" -f ($MissingArchivePaths -join "`n"))
+    }
+
+    foreach ($entry in $ArchiveCheck.Entries) {
+        $entryStream = $entry.Open()
+        try {
+            $entryStream.CopyTo([System.IO.Stream]::Null)
+        }
+        finally {
+            $entryStream.Dispose()
+        }
+    }
+}
+finally {
+    $ArchiveCheck.Dispose()
+}
+
 $ZipBytes = (Get-Item -LiteralPath $ZipPath).Length
+$ZipSha256 = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+[System.IO.File]::WriteAllText(
+    $ManifestPath,
+    $Manifest + [Environment]::NewLine + "ZIP SHA-256：$ZipSha256",
+    (New-Object System.Text.UTF8Encoding($false))
+)
 
 Write-Host ""
 Write-Host "更新包已生成" -ForegroundColor Green
@@ -388,5 +439,6 @@ Write-Host "  清单：  $ManifestPath"
 Write-Host ("  文件数：{0}" -f $Files.Count)
 Write-Host ("  原始：  {0:N1} MB" -f ($TotalBytes / 1MB))
 Write-Host ("  压缩后：{0:N1} MB" -f ($ZipBytes / 1MB))
+Write-Host "  SHA-256：$ZipSha256"
 Write-Host ""
 Write-Host "已排除 node_modules、resource、.git、构建产物、素材与运行数据。" -ForegroundColor DarkGray
