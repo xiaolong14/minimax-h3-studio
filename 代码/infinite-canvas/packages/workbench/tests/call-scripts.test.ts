@@ -710,6 +710,86 @@ for (const video of videoFixtures) {
     });
 }
 
+const h3Error = { code: "render_failed", message: "模拟 H3 生成错误" };
+const h3Create = { method: "post", url: root + "/v1/videos", headers: bearer, response: { id: "video_task", status: "queued" } };
+const h3Query = { method: "get", url: root + "/v1/videos/video_task", headers: bearer };
+const h3Frame = { name: "image-1.png", type: "image/png", text: "image" };
+const h3Fields = (mode: string) => [["model", `minimax-h3-${mode}`], ["prompt", "测试提示词"], ["seconds", "3"], ["size", "864x480"]];
+const h3Upload = (id: string, file: { name: string; type: string; text: string }): Step => ({
+    method: "post", url: root + "/v1/files", headers: bearer,
+    data: [["purpose", "user_data"], ["file", file]],
+    response: { id },
+});
+fixtures.push({
+    id: "h3-studio-video",
+    cases: [
+        {
+            name: "首尾图分别写入 input_reference 和 last_frame，扩展参数使用 H3 字段",
+            input: {
+                model: "minimax-h3-i2v", images: [imageUrl, lastImageUrl],
+                options: {
+                    seconds: "3", size: "864x480", mode: "reference",
+                    h3Quality: "high", h3Seed: "0", h3Spark: "false", h3VramBudget: "6gb", h3Audio: "none",
+                },
+            },
+            steps: [{
+                ...h3Create,
+                data: [...h3Fields("i2v"), ["quality", "high"], ["seed", "0"], ["spark", "false"], ["vram_budget", "6gb"], ["audio", "none"],
+                    ["input_reference", h3Frame], ["last_frame", { ...h3Frame, name: "image-2.png" }]],
+            }],
+            result: { id: "video_task" },
+        },
+        {
+            name: "图片视频音频按混合顺序上传，沿用第一条外部音频",
+            input: {
+                model: "minimax-h3-r2v", images: [imageUrl, lastImageUrl], videos: [videoUrl], audios: [audioUrl],
+                options: {
+                    seconds: "3", size: "864x480", h3Audio: "forced",
+                    referenceOrder: [{ kind: "audio", name: "声音.mp3" }, { kind: "image" }, { kind: "video" }, { kind: "image" }],
+                },
+            },
+            steps: [
+                h3Upload("file-a", { name: "声音.mp3", type: "audio/mpeg", text: "audio" }),
+                h3Upload("file-i1", h3Frame),
+                h3Upload("file-v", { name: "video-1.mp4", type: "video/mp4", text: "video" }),
+                h3Upload("file-i2", { ...h3Frame, name: "image-2.png" }),
+                { ...h3Create, data: [...h3Fields("r2v"), ["audio", "forced"], ["references", '["file-a","file-i1","file-v","file-i2"]'], ["source_audio", "file-a"]] },
+            ],
+            result: { id: "video_task" },
+        },
+        {
+            name: "文生可使用音频，自适应时省略尺寸和未设置的高级参数",
+            input: { model: "minimax-h3-t2v", audios: [audioUrl], options: { seconds: "3", size: null } },
+            steps: [
+                h3Upload("file-a", { name: "audio-1.mp3", type: "audio/mpeg", text: "audio" }),
+                { ...h3Create, data: [...h3Fields("t2v").slice(0, 3), ["audio", "generate"], ["source_audio", "file-a"]] },
+            ],
+            result: { id: "video_task" },
+        },
+        {
+            name: "多参考仅上传音频时提示缺少图片或视频",
+            input: { model: "minimax-h3-r2v", audios: [audioUrl] },
+            steps: [],
+            error: /至少需要一张图片或一段视频/,
+        },
+        {
+            name: "H3 失败任务保留服务错误说明",
+            input: { taskId: "video_task" },
+            steps: [{ ...h3Query, response: { status: "failed", error: h3Error } }],
+            result: { status: "failed", error: h3Error },
+        },
+        {
+            name: "已完成任务通过鉴权下载视频",
+            input: { taskId: "video_task" },
+            steps: [
+                { ...h3Query, response: { status: "completed" } },
+                { ...h3Query, url: h3Query.url + "/content", responseType: "blob", response: videoBlob },
+            ],
+            result: { status: "completed", result: videoBlob },
+        },
+    ],
+});
+
 const wan = fixtures.find((fixture) => fixture.id === "wan-video")!;
 const wanModes = [
     {

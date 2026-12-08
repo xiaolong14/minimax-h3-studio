@@ -17,6 +17,12 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {string} params.options.ratio 视频比例，如 16:9",
         "@param {boolean} params.options.generateAudio 是否生成音频",
         "@param {boolean} params.options.watermark 是否添加水印",
+        "@param {Array<{kind:string,name?:string}>|undefined} params.options.referenceOrder 跨图片、视频和音频的原始顺序，每种素材依次对应独立的链接数组",
+        "@param {string|undefined} params.options.h3Quality H3 Studio 步数档位：anyflow 四步、default 六步、high 八步",
+        "@param {string|undefined} params.options.h3Seed H3 Studio 随机种子，-1 表示随机",
+        "@param {string|undefined} params.options.h3Spark H3 Studio Spark 稀疏注意力开关，true 或 false",
+        "@param {string|undefined} params.options.h3VramBudget H3 Studio 显存预算，如 auto、6gb",
+        "@param {string|undefined} params.options.h3Audio H3 Studio 输出音轨：generate、forced 或 none",
     ],
     text: [
         "@param {object|undefined} params.tools 聊天使用的画布工具；存在时 messages 使用 AI SDK ModelMessage 格式",

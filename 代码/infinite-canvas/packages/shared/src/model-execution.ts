@@ -76,13 +76,42 @@ export type AudioModelRequest = {
     options: { voice: string; format: string; speed: string; instructions: string };
 };
 
+export const H3_VIDEO_SCRIPT_ID = "h3-studio-video";
+export const H3_VIDEO_SECONDS = { min: 3, max: 15 };
+export type H3VideoMode = "text" | "frames" | "reference";
+export const H3_VIDEO_MODES: Readonly<Record<string, H3VideoMode>> = {
+    "minimax-h3-t2v": "text",
+    "minimax-h3-i2v": "frames",
+    "minimax-h3-r2v": "reference",
+};
+
+export type VideoReferenceKind = "image" | "video" | "audio";
+export type VideoReferenceOrder = { kind: VideoReferenceKind; name?: string }[];
+export type H3VideoSettings = {
+    h3Quality?: string;
+    h3Seed?: string;
+    h3Spark?: string;
+    h3VramBudget?: string;
+    h3Audio?: string;
+};
+
+export function h3VideoSettings(settings: H3VideoSettings, fallback?: H3VideoSettings): H3VideoSettings {
+    return {
+        h3Quality: settings.h3Quality ?? fallback?.h3Quality,
+        h3Seed: settings.h3Seed ?? fallback?.h3Seed,
+        h3Spark: settings.h3Spark ?? fallback?.h3Spark,
+        h3VramBudget: settings.h3VramBudget ?? fallback?.h3VramBudget,
+        h3Audio: settings.h3Audio ?? fallback?.h3Audio,
+    };
+}
+
 export type VideoModelRequest = {
     call: ModelCall;
     prompt: string;
     images: ModelMediaInput[];
     videos?: ModelMediaInput[];
     audios?: ModelMediaInput[];
-    options: { seconds: string; size: string | null; resolution: string; ratio: string; generateAudio: boolean; watermark: boolean; mode: "frames" | "reference" };
+    options: H3VideoSettings & { seconds: string; size: string | null; resolution: string; ratio: string; generateAudio: boolean; watermark: boolean; mode: "frames" | "reference"; referenceOrder?: VideoReferenceOrder };
 };
 
 export type VideoTaskQuery = { call: ModelCall; taskId: string };

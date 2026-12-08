@@ -1,5 +1,43 @@
 import type { CallScript } from "@infinite-canvas/shared/models";
+import { H3_VIDEO_MODES, H3_VIDEO_SCRIPT_ID } from "@infinite-canvas/shared/model-execution";
 import { createCallScriptSource } from "./template.js";
+
+const queryVideo = (includeError = false) => String.raw`// taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
+function unwrap(payload) {
+    if (taskId && (payload.status === "failed" || payload.status === "cancelled")) {
+        return payload;
+    }
+    if (
+        payload.error ||
+        (payload.code !== undefined && payload.code !== 0 && payload.code !== "0")
+    ) {
+        throw new Error("video request failed", { cause: { data: payload } });
+    }
+    return payload.code !== undefined ? payload.data : payload;
+}
+if (taskId) {
+    const path = "/videos/" + encodeURIComponent(taskId);
+    const state = unwrap(await utils.http.get(path));
+    if (state.status === "failed" || state.status === "cancelled") {
+        return { status: "failed"${includeError ? ", ...(state.error && { error: state.error })" : ""} };
+    }
+    const url =
+        state.video_url ||
+        state.result_url ||
+        state.url ||
+        state.content?.video_url ||
+        state.content?.url;
+    if (url) {
+        return { status: "completed", result: { url } };
+    }
+    if (state.status === "completed") {
+        return {
+            status: "completed",
+            result: await utils.http.get(path + "/content", { responseType: "blob" }),
+        };
+    }
+    return { status: "pending" };
+}`;
 
 export const openaiScripts: CallScript[] = [
     {
@@ -173,46 +211,7 @@ return text;`),
         invertInDark: true,
         capability: "video",
         source: createCallScriptSource("video", String.raw`const { model, prompt, images, videos, audios, taskId, options, utils } = params;
-// taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
-function unwrap(payload) {
-    if (taskId && (payload.status === "failed" || payload.status === "cancelled")) {
-        return payload;
-    }
-    if (
-        payload.error ||
-        (payload.code !== undefined && payload.code !== 0 && payload.code !== "0")
-    ) {
-        throw new Error("video request failed");
-    }
-    return payload.code !== undefined ? payload.data : payload;
-}
-if (taskId) {
-    const state = unwrap(await utils.http.get("/videos/" + encodeURIComponent(taskId)));
-    if (state.status === "failed" || state.status === "cancelled") {
-        return { status: "failed" };
-    }
-    const url =
-        state.video_url ||
-        state.result_url ||
-        state.url ||
-        state.content?.video_url ||
-        state.content?.url;
-    if (url) {
-        return {
-            status: "completed",
-            result: { url },
-        };
-    }
-    if (state.status === "completed") {
-        return {
-            status: "completed",
-            result: await utils.http.get("/videos/" + encodeURIComponent(taskId) + "/content", {
-                responseType: "blob",
-            }),
-        };
-    }
-    return { status: "pending" };
-}
+${queryVideo()}
 // 标准 Videos 仅上传一个 input_reference 文件；多素材请选对应协议。
 if (images.length > 1 || videos.length || audios.length) {
     throw new Error("SCRIPT_VIDEO_REFERENCES_UNSUPPORTED");
@@ -238,46 +237,7 @@ return { id: created.id };`),
         invertInDark: true,
         capability: "video",
         source: createCallScriptSource("video", String.raw`const { model, prompt, images, videos, audios, taskId, options, utils } = params;
-// taskId 为空时创建任务；有值时查询一次，应用负责持续查询与恢复。
-function unwrap(payload) {
-    if (taskId && (payload.status === "failed" || payload.status === "cancelled")) {
-        return payload;
-    }
-    if (
-        payload.error ||
-        (payload.code !== undefined && payload.code !== 0 && payload.code !== "0")
-    ) {
-        throw new Error("video request failed");
-    }
-    return payload.code !== undefined ? payload.data : payload;
-}
-if (taskId) {
-    const state = unwrap(await utils.http.get("/videos/" + encodeURIComponent(taskId)));
-    if (state.status === "failed" || state.status === "cancelled") {
-        return { status: "failed" };
-    }
-    const url =
-        state.video_url ||
-        state.result_url ||
-        state.url ||
-        state.content?.video_url ||
-        state.content?.url;
-    if (url) {
-        return {
-            status: "completed",
-            result: { url },
-        };
-    }
-    if (state.status === "completed") {
-        return {
-            status: "completed",
-            result: await utils.http.get("/videos/" + encodeURIComponent(taskId) + "/content", {
-                responseType: "blob",
-            }),
-        };
-    }
-    return { status: "pending" };
-}
+${queryVideo()}
 const { seconds, size, resolution, ratio, generateAudio, watermark, mode } = options;
 const form = new FormData();
 for (const [key, value] of Object.entries({
@@ -306,6 +266,106 @@ for (const url of videos) {
 }
 for (const url of audios) {
     form.append("audio[]", await utils.toBlob(url), "ref.mp3");
+}
+const created = unwrap(await utils.http.post("/videos", form));
+return { id: created.id };`),
+    },
+    {
+        id: H3_VIDEO_SCRIPT_ID,
+        name: "MiniMax H3 Studio（OpenAI 兼容）",
+        description: "POST /v1/videos\n支持 H3 文生、首尾帧和多参考。混合素材通过 /v1/files 上传。",
+        logo: "/icons/openai.svg",
+        invertInDark: true,
+        capability: "video",
+        source: createCallScriptSource("video", String.raw`const { model, prompt, images, videos, audios, taskId, options, utils } = params;
+${queryVideo(true)}
+const mode = ${JSON.stringify(H3_VIDEO_MODES)}[model];
+function invalid(message) {
+    throw new Error(message, { cause: { data: { message } } });
+}
+if (!mode) {
+    invalid("请选择 H3 Studio 的文生、首尾帧或多参考模型。");
+}
+if (mode === "frames" && (!images.length || images.length > 2 || videos.length)) {
+    invalid("H3 首尾帧需要一到两张图片。视频素材请使用 H3 多参考模型。");
+}
+if (mode === "text" && (images.length || videos.length)) {
+    invalid("H3 文生模型仅支持可选的音频。请切换到 H3 首尾帧或多参考模型。");
+}
+if (mode === "reference" && !images.length && !videos.length) {
+    invalid("H3 多参考至少需要一张图片或一段视频。");
+}
+if (mode === "reference" && (images.length > 9 || videos.length > 16 || audios.length > 4)) {
+    invalid("H3 多参考最多支持 9 张图片、16 段视频和 4 条外部音频。");
+}
+if (mode !== "reference" && audios.length > 1) {
+    invalid("H3 文生和首尾帧可添加一条音频。多条音频请使用 H3 多参考模型。");
+}
+const sources = { image: images, video: videos, audio: audios };
+const order = options.referenceOrder ?? Object.entries(sources).flatMap(([kind, urls]) => urls.map(() => ({ kind })));
+const indices = { image: 0, video: 0, audio: 0 };
+const extensions = {
+    "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/bmp": "bmp",
+    "video/mp4": "mp4", "video/quicktime": "mov", "video/x-matroska": "mkv", "video/webm": "webm", "video/x-msvideo": "avi",
+    "audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/flac": "flac",
+    "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+};
+const accepted = { image: /\.(png|jpe?g|webp|bmp)$/i, video: /\.(mp4|mov|mkv|webm|avi)$/i, audio: /\.(wav|mp3|flac|ogg|m4a)$/i };
+const fields = {
+    model,
+    prompt,
+    seconds: options.seconds,
+    size: options.size,
+    quality: options.h3Quality,
+    seed: options.h3Seed,
+    spark: options.h3Spark,
+    vram_budget: options.h3VramBudget,
+    audio: options.h3Audio || (options.generateAudio === false ? "none" : "generate"),
+};
+if (fields.audio === "forced" && !audios.length && videos.length !== 1) {
+    invalid("沿用输入音轨需要一条外部音频或一段带原声的参考视频。");
+}
+const form = new FormData();
+for (const [field, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== null && value !== "") {
+        form.set(field, String(value));
+    }
+}
+const references = [];
+let sourceAudio;
+for (const { kind, name } of order) {
+    const index = indices[kind]++;
+    const blob = await utils.toBlob(sources[kind][index]);
+    const extension = extensions[blob.type];
+    const filename = name && accepted[kind].test(name)
+        ? name
+        : extension ? kind + "-" + (index + 1) + "." + extension : null;
+    if (!filename) {
+        invalid("H3 Studio 不支持该参考文件格式：" + (name || blob.type || kind));
+    }
+    if (mode === "frames" && kind === "image") {
+        form.set(index === 0 ? "input_reference" : "last_frame", blob, filename);
+        continue;
+    }
+    const upload = new FormData();
+    upload.set("purpose", "user_data");
+    upload.set("file", blob, filename);
+    const asset = await utils.http.post("/files", upload);
+    if (!asset.id) {
+        invalid("H3 Studio 上传素材后未返回文件 ID。");
+    }
+    if (mode === "reference") {
+        references.push(asset.id);
+    }
+    if (kind === "audio" && !sourceAudio) {
+        sourceAudio = asset.id;
+    }
+}
+if (references.length) {
+    form.set("references", JSON.stringify(references));
+}
+if (sourceAudio && (mode !== "reference" || fields.audio === "forced")) {
+    form.set("source_audio", sourceAudio);
 }
 const created = unwrap(await utils.http.post("/videos", form));
 return { id: created.id };`),
