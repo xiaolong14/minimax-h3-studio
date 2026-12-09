@@ -1,0 +1,91 @@
+# 经验与纠正
+
+## ModelScope DSW 下载
+
+Tela × MiniMax H3 在 DSW 使用 `X-Aliyun-Region-Id` 请求对应地域的 OSS 内网下载地址。未带地域头时曾走公网 CDN，速度明显下降。模型下载命令、测速和排障经验记录在 [DSW 部署文档](../文档/DSW部署.md)。模型、缓存和输出使用 `/tmp`，切换 CPU/GPU 实例时需核实临时目录是否共享。
+
+Tela 安装包的官方文件名不含版本，复用前靠该版本官方 SHA-256 核对。本地备用包统一改为带版本号命名：当前 `tela-linux-x86_64-v0.5.8-cu134.tar.gz`，回滚 `tela-linux-x86_64-v0.5.1.tar.gz`；启动器仍兼容旧的带空格文件名 `tela-linux-x86_64 .tar.gz`。已有包的复用规则见 [DSW 部署文档](../文档/DSW部署.md#2-放好安装包和配套代码)。
+
+官方 v0.5.1 Linux 包内的 FFmpeg 动态库依赖 glibc 2.35。服务器报 `GLIBC_2.35 not found` 时先用 `getconf GNU_LIBC_VERSION` 检查基础镜像。启动器在模型下载前执行 `tela --version`，可以尽早定位运行库问题。
+
+DSW 的 `/proxy/7860/` 路径使用阿里云登录会话。无登录会话的客户端只带 Studio API Key 请求，网关实测返回 302。Studio 网页的 API 和视频地址应相对于页面路径解析，才能保留 Notebook 代理前缀。实例内可通过 `http://127.0.0.1:7860/v1` 使用 Studio Bearer 鉴权，见 [配套资产 README 的 API 接入](../README.md#接入-openai--sora-视频-api)。
+
+## 仙宫云部署和镜像
+
+2026-12-07 新实例缺少 Tela v0.5.1 时，完整 GitHub Release 下载以 TLS EOF 失败。将本地官方校验通过的压缩包上传到运行目录后，SHA-256 校验和安装均成功；压缩包在安装完成后删除。
+
+仙宫云曾实测 ModelScope 公网八路下载并校验 76.01 GiB 权重，用时 935.1 秒。该实例的 GitHub Release 直连短测约 0.15 MiB/s，并出现 TLS 超时，安装包续传上传实测 3.99 MiB/s。实例卡片的自定义服务通过私有镜像配置，操作见 [仙宫云部署文档](../文档/仙宫云部署.md)。
+
+从镜像部署的实例可能将大模型和 Tela 二进制映射到 `/.xgcos/.links` 的只读文件。保存源实例时的启动验证覆盖不到这个变化。原启动脚本因此拒绝模型路径，端口 7860 返回 502。仙宫云开机脚本启用 `TELA_XGC_IMAGE=1` 后，可读取指定只读链接并恢复 Tela 可执行文件。首次启动根据 ModelScope 文件大小生成 `models-manifest.json`，已验证同一实例重启后可根据清单复用只读权重，网页随开机自动恢复。
+
+已发布镜像从旧系统快照部署时仍会运行旧启动脚本，实例中的修复需要重新储存并更新镜像才能发给后续用户。已在旧快照新部署的实例上复现 502，替换启动文件后验证公网主页和实际出片。验收镜像时从更新后的快照新建实例，通过实例卡片入口检查主页与生成流程。
+
+仙宫云平台 API 提供实例启停与异步储存私有镜像，作者更新社区镜像需从公共或私有镜像部署用于储存的源实例。操作入口见 [仙宫云部署文档](../文档/仙宫云部署.md)。
+
+通过 SSH 非交互会话重启 Studio 时，直接 `nohup` 的后台进程会随会话关闭收到停止信号，日志显示「收到停止信号」。用 `setsid /scripts/start.d/tela-h3.sh </dev/null >/dev/null 2>&1 &` 让服务进入独立会话，再另开会话轮询 `/api/health`。`pkill -f` 匹配 `server.py` 时会连执行命令的 shell 一起匹配，模式写成 `[s]tudio/server.py` 可避免误杀自身。
+
+## H3 模型启动
+
+`download_models()` 对已存在的八个模型文件直接复用，不读取权重或计算 SHA-256。缺少文件时才获取 ModelScope 清单并下载缺失项；下载和断点续传以预期文件大小作为完整条件，未收齐时保留 `.part` 并停止启动。旧版脚本会对已有权重完整计算哈希，升级 `bootstrap.py` 后避免约 76 GiB 的启动读取。操作与日志说明见 [DSW 部署文档第 4 节](../文档/DSW部署.md#4-下载完成后启动页面)。
+
+网页作品库原先只筛选 `api=0` 任务，且只接受 `h3_*.mp4`，所以 API Key 任务完成后不会出现。现在网页任务、作品库、作品详情和批量下载共用两类任务，API 作品使用 `video_<job_id>.mp4`。API 上传和页面上传都保存原始文件名元数据，详情按 `payload.refs` 保留混合参考素材的提交顺序。
+
+## Tela 显存预算
+
+UI 只读验收可以使用静态 `index.html` 加无头浏览器，不需要加载 GPU 服务。检查页面时要同时验证脚本引用的 ID 是否都存在，避免仅凭截图确认视觉结果。重构样式时保留原基础重置与布局规则，再在文件末尾覆盖主题变量和组件样式，否则静态页面会退回浏览器默认布局。
+
+旧页面启动前主动加载 FL2VA，且只指定 INT8，没有传 `--vram-budget`，走 auto 不能代表 6GB 预算模式。官方 v0.4.3 的内存规划器按可用显存与预算选择常驻块，其他权重通过主机内存和 PCIe 流式加载；低显存不等于 INT8 文件变小，也不能只凭静态空闲显存判断推理一定成功或失败。A10 截图的 96% 是整卡当前显存占用，不是 GPU 运算利用率，MB/1024 的显示应使用 GiB。
+
+本地实现已改为按需加载、预算可选及进程级卸载；入口、作者 6GB 案例来源、更新步骤与真实 GPU 验证边界统一记在配套资产 README 的共用功能与 [DSW 部署文档](../文档/DSW部署.md)。启动检查不能继续硬性要求 24GB，否则会拦截已经提供的低显存预算入口。480P 降低像素相关工作区开销，不能代替权重驻留预算。
+
+## DSW 视频生成超时
+
+旧版同步生成请求曾被 DSW 网关以 504 关闭，后台约 101.8 秒后仍生成 864×480、3.04 秒视频，写回响应时日志报 `BrokenPipeError`。排查先对照 Studio 日志与临时输出，再决定是否重试。后台任务版改为提交返回 202、后续请求查询进度，同一浏览器标签页刷新后可继续跟踪。现版将任务落 SQLite，临时盘保留时，排队任务可跨 Studio 服务重启恢复。用法见配套资产 README 的共用功能与 API 接入。
+
+## Tela 输入与停止
+
+次元创作的 H3 模型使用 Studio 的 OpenAI 兼容扩展。标准 Videos 只发单张 `input_reference`，通用 Videos 扩展的重复 `images`、`image[]` 等字段也会被 Studio 拒绝。H3 首尾帧需要分别提交 `input_reference` 和 `last_frame`，混合参考需要先上传至 `/files` 再按原顺序提交 `references`。本地模型执行器会比对服务端保存的脚本 ID，升级旧预置模型时需写回渠道配置。调用字段与回归入口见 [次元创作内置调用脚本](../代码/infinite-canvas/apps/docs/content/docs/development/builtin-call-scripts.mdx#视频协议)。
+
+Tela v0.5.1 的 HTTP 层接受多段引导视频，但只保留一个原始音频路径。Studio 用 RefMod 给额外的独立音频提供生成参考。配套资产 README 的[图生与多参考](../README.md#图生与多参考)记录了上限、提示词标签和上游出处。
+
+停止正在执行的任务时，Tela v0.4.3 的普通退出信号会等待渲染结束。Studio 直接停止自己启动的 Tela 进程组，回收后清理该任务的未完成输出。后续任务按需加载模型。
+
+Tela v0.4.3 的 HTTP `/render` 在整段推理完成后才写出成片。生成期间可从 Studio 任务记录获得已耗时及目标时长，实际成片时长从输出视频读取。上游实现见 [serve.cpp](https://github.com/sfumato-ai/tela/blob/v0.4.3/native/apps/h3/serve.cpp#L244-L253)。
+
+## Tela v0.5.8 部署
+
+从镜像部署的实例手动执行 `bash start.sh` 时，必须同时导出 `TELA_XGC_IMAGE=1`、`TELA_DATA_ROOT=/root/tela-h3/runtime` 和 `TELA_PERSISTENT_ROOTS=/mnt/workspace:/mnt/systemDisk:/mnt/data`。缺少 `TELA_XGC_IMAGE=1` 时，启动器把 `/.xgcos/.links` 的只读权重判为「模型路径指向安装目录之外」并停止。
+
+镜像自带的 venv 可能只有 python 软链接、没有 pip，bootstrap 重建时报 `No module named pip`。先 `apt-get install -y python3-venv`，再删除 `runtime/venv` 重新执行 `python3 -m venv`，最后确认 `venv/bin/python -m pip --version` 可用。
+
+重启 Studio 时不要用 `pkill -f '.../server.py'`：通过 SSH 执行时，命令字符串本身也包含该路径，pkill 会把执行脚本的 shell 一起杀掉，表现为 SSH 会话中断。改成从端口反查 PID：`ss -Hltnp '( sport = :7860 )' | grep -oP 'pid=\K[0-9]+'`。停止后要等端口完全释放再启动，否则新进程报 `BlockingIOError: 此运行目录已有一个 Studio 在处理任务`。
+
+AnyFlow 适配器下载中断会得到截断的 safetensors，Tela 报 `tensor ... data_offsets run past the file`。不能只看文件大小或扩展名，要用 Python 解析头部，逐个检查 `8 + header_len + data_offsets[1] <= file_size`；两个 AnyFlow 文件正常均为 2,781,163,424 字节、629 个张量、0 越界。
+
+hf-mirror 单线程大文件会跌到 1–3 MiB/s 并出现 SSL unexpected EOF，改用 aria2 `-x16 -s16 -k1M --continue=true` 续传可到 26 MiB/s。Note 环境若同时有本机下载，先停掉云端慢速连接再比较，避免两边抢带宽。
+
+服务器安装 Node 22 时，corepack 内置签名 key 可能过期，`corepack prepare pnpm@12.6.0` 失败；直接删掉 corepack 生成的 `pnpm`、`pnpx`、`yarn` shim，再用 `npm install -g pnpm@12.6.0 --registry=https://registry.npmmirror.com` 安装。
+
+Tela v0.5.8 的 `presets/anyflow2-ref2va.txt` 写死 `checkpoint=Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors`，而镜像里是 Comfy-Org 的 `minimax_h3_ref2va_pruned_int8_convrot.safetensors`，选择 AnyFlow 图生会报 `checkpoint ... not found`。`bootstrap.py` 的 `patch_presets()` 已在安装后自动改成实际模型名；手动修复改 preset 后要重启 Studio。`anyflow2-t2va.txt` 不写 checkpoint，所以文生视频不受影响。
+
+使用 Tela 官方 preset 时，先按实际主模型选择 preset：FL2VA 文生和首尾帧用 AnyFlow T2VA，Ref2VA 多参考用 AnyFlow Ref2VA，Pika Ref2VA 用 `default`。preset 已包含步数、采样器和 LoRA 等设置时，不能再从常驻 `serve` 传一套参数覆盖。首尾帧模式虽然传入图片，但其主模型仍是 FL2VA，不能按“非文生”误选 Ref2VA preset。启动安装的 preset 修补测试要覆盖已有 checkpoint 替换、缺少 checkpoint 时插入和重复运行幂等；模型清单变量名为 `MODEL_FILES`。
+
+部署 Studio 时不能只同步固定文件清单：2026-12-09 版本新增 `applog.py`、`preflight.py`，`server.py` 直接 import，漏传会让服务启动报 `ModuleNotFoundError: No module named 'applog'`，且 start.d 无提示。上传前先用 `Get-ChildItem 代码\*.py` 对照服务器 `ls /root/tela-h3/studio/*.py`，或直接按目录整体打包。
+
+仙宫云实例内置 HuggingFace 专属镜像 `http://hf.x-gpu.com`，官方推荐用法是单文件替换域名后 `wget`，仓库设 `HF_ENDPOINT` + `hf download`。实测它有明确上限：19.53 GiB 的模型前 16.8 GB 能达到 130–228 MB/s，但连接会在约 16.8 GB 处被服务器主动断开，且 Range 请求一律返回 200、不支持断点续传，反复重试都停在 80% 左右。超过约 16 GB 的单文件改用 `hf-mirror.com` + `aria2c -x16 -s16 --continue=true`，实测 40–58 MiB/s、可断点续传，20 GiB 约 6–10 分钟。小文件优先用 hf.x-gpu.com。
+
+## 配套资产更新包
+
+部署更新必须运行 `脚本/package-update.ps1`，不要用临时压缩命令替代。脚本会收集 H3 Studio、次元创作源码和文档，排除依赖、模型、构建产物与运行数据，并检查必需文件和 ZIP 内容。生成结果位于 `dist-update/`，交付前核对清单中的 SHA-256。
+
+## 运行环境自检与日志
+
+H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，排查成本高。现行约定：服务永远启动，缺依赖只提示。自检实现放在 `代码/preflight.py`，只读、不下载、不写业务数据，每个检查用 `_guard` 包裹，自身异常降级成 warn；结论挂在 `/api/health.preflight`，`/api/preflight` 供页面"重新检查"，`blockers_for(mode, profile)` 供提交前拦截。自检未跑过时按 fail-open 放行，避免误拦正常生成。
+
+`bootstrap.py` 的自动下载只在 GPU 检查通过后执行，其余步骤（磁盘选择、Tela 安装、权重下载、`tela doctor`）失败都只警告。运行目录不可写时 `rebind_data_root()` 切到临时目录并同步 `UPLOAD_DIR`、`OUTPUT_DIR`、`JOBS_PATH`、日志路径等派生全局；任务库逐级降级到临时库再到 `:memory:`。端口被占自动顺延最多 10 个，最后交给系统分配。
+
+日志统一走 `代码/applog.py`：控制台与 `logs/studio.log` 同写，5 MiB 轮转保留 3 份；`attach_console()` 用 tee 接管 stdout/stderr，让遗留的 `print` 也进文件，这是不做全量 print 改造还能保证可定位的折中。生成失败的对话气泡只放一句人话（`preflight.explain_failure` 归类显存、权重、FFmpeg、驱动等常见原因）加一句建议，完整原始日志留在 `tela.log`，不要把几十行日志塞进气泡。
+
+## H3 批量下载交付
+
+同时提供一个可独立执行的批量下载代码块，一次提交全部八个模型权重，使用八路并行，复用 `bootstrap.py` 的文件清单和断点续传逻辑，并显示 MiB 进度和 MiB/s 速度。本地代码和文档更新不会自动同步 Notebook，服务器操作按当次授权执行。

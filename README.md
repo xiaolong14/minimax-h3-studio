@@ -8,7 +8,12 @@
 
 ```text
 MimaxH3-Studio/
+├── AGENTS.md                # 项目规范与长期记忆入口
 ├── README.md                # 项目说明、共用功能与 API 接入
+├── memory-bank/             # 项目现状、决策与经验
+│   ├── progress.md
+│   ├── decisions.md
+│   └── lessons.md
 ├── 代码/                    # 部署到服务器的配套文件
 │   ├── start.sh
 │   ├── bootstrap.py

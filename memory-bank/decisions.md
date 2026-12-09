@@ -1,0 +1,29 @@
+# 项目决策
+
+## Tela × MiniMax H3
+
+Studio 前端以用户提供的 AURA（`E:\ceshi\测试trae\ai-studio`）为唯一视觉基线，完全采用其顶栏 + 左创作记录 + 中对话创作 + 右画布的布局、深色暖棕与朱红语言及组件形态；Bootstrap 与 Bootstrap Icons 本地化到 `代码/vendor/`，不依赖 CDN。右侧画布替换 AURA 的本地假渲染舞台，直接播放 H3 生成的 MP4。创作会话、草稿、收藏与消息保存在 localStorage，服务端任务队列与作品仍是唯一事实来源。浅色主题与窄屏折叠继续保留。
+
+次元创作（原无限画布）作为主入口：本地由 CLI 在启动时拉起 H3 Studio，并在渠道设置中预置本地渠道。渠道地址与 H3 页面服务默认端口 7860 对齐，默认 Key `sky-defaultjshdakl23456` 由启动器通过 `TELA_VIDEO_API_KEY` 注入，保证渠道首次即可用。已有工作区在加载渠道配置时补一条 H3 渠道，不覆盖用户已有渠道；画布退出时结束 H3 子进程，避免残留。自动启动可用 `H3_STUDIO_AUTOSTART=0` 关闭。服务器部署以次元创作为主入口（7861），H3 Studio 继续用 7860 作为视频渲染渠道；两者都通过端口服务暴露，次元创作设置 `H3_STUDIO_AUTOSTART=0` 复用已由 `start.sh` 准备的 Studio，避免绕过 Tela 安装、venv 和模型检查。Tela v0.5.8 cu134 本地备用包位于 `代码/resource/`，服务器解压到运行根目录的 `software/tela-v0.5.8/`，权重、venv、成片和日志都在同一运行根目录。
+
+Studio 网页初始选项及 API 未指定显存预算时都使用 `auto`，由 Tela 按显卡与可用显存规划；仍可手动选择 6/8/12/16GB。该默认适用于新建任务，不覆盖用户明确传入的预算。
+
+使用官方 Linux x86_64 预编译包。本地 `代码/resource/` 只放备用压缩包。解压和运行在 GPU 服务器上完成。更新时，服务器已有同版本程序或校验匹配的安装包，仅同步改动的代码。查找路径和更新步骤见 [DSW 部署](../文档/DSW部署.md#2-放好安装包和配套代码) 和 [仙宫云部署](../文档/仙宫云部署.md)。
+
+启动时八个模型文件均存在便直接复用，不请求 ModelScope 清单，也不全量读取权重计算 SHA-256。缺失文件才下载，按 ModelScope 文件大小确认下载完整；断点未完成时保留 `.part`，启动器报错并停止 Studio。仙宫云镜像的只读权重按清单中的文件大小复用。
+
+第三方接口采用 Sora `/v1/videos` 的路径、资源结构和四状态。模型 ID 使用 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v`，请求支持 H3 的自定义画幅和 3–15 秒单段时长。取消任务通过 `failed` 和 `error.code=cancelled` 表示，以便客户端复用现有轮询逻辑。共享 SQLite 队列和成片保存在实例运行目录，在 DSW 使用 `/tmp`。单 GPU 按 FIFO 串行执行。协议与部署选项见 [配套资产 README 的 API 接入](../README.md#接入-openai--sora-视频-api)。
+
+Studio 与视频 API 共用推理方案和参数校验。默认 Pika FL2VA 使用官方六步噪声表；Ref2VA Pika 和 AnyFlow 在 `/render` 选用与主模型匹配的 Tela 官方 preset。preset 管理适配器、采样器、CFG、shift 和步数时，常驻 `serve` 不重复传这些参数；视频解码精度可独立覆盖。自定义采样参数才展开为 serve 配置。AnyFlow 使用官方 T2VA 与 Ref2VA preset：FL2VA 文生和首尾帧用 T2VA，Ref2VA 多参考用 Ref2VA。
+
+Studio 首次启动以用户指定的 `sky-defaultjshdakl23456` 初始化该仙宫云实例的 API Key，并按当前实例 ID 持久保存。用户可在 API 接入面板随机轮换，旧 Key 即刻失效，后续重启沿用新值。面板通过同源请求读取完整 Cookie 请求头，支持 HttpOnly Cookie，只在响应和当前页面内展示，不写入文件和日志。参考 `qwen3-tts-service` 的 `/api/credentials`。访问页面的人可查看和轮换实例 Key，因此面板需位于受控实例入口之后。见 [配套资产 README 的 API 接入](../README.md#在-studio-复制接入配置)。
+
+「暗色放映室」的作品库读取网页和 API Key 任务。复用把旧任务的提示词、生成参数和仍存在的素材载入创作页，随后提交会分配新的任务编号和输出文件。API 输出使用 `video_<job_id>.mp4`，网页媒体接口、单条下载和批量下载均允许该文件名。多参考详情按 `payload.refs` 的原始顺序展示素材，并给出 `Picture N`、`Video N` 和外部音频标签。历史记录缺少显示名称时回退到文件标识。记录保留时，页面会明确标出已清理的素材或成片。参见 [配套资产 README](../README.md#创作任务与作品复用)。
+
+## Tela 升级与 AnyFlow
+
+Tela 默认版本升级到 v0.5.8，选择 cu134 构建：驱动 610.43.03 满足 R580+，包体 482 MB 比 cu128 的 611 MB 小，且包含 L2 cache hint 优化。官方无后缀包名继续等同于 cu128，保留兼容；本地 `代码/resource/` 的 v0.5.1 备用包只用于回滚，不再作为默认安装源。
+
+AnyFlow 2.0 四步蒸馏采用请求级集成，不单独启动推理服务：Tela 的 `/render` 原生接受顶层 `preset` 字段。FL2VA 文生和首尾帧使用 `anyflow2-t2va`，Ref2VA 使用 `anyflow2-ref2va`；preset 自带 `steps=4`，Studio 不再重复传步数。显式改步数等采样参数时展开同一套 preset 配置。适配器放 `runtime/models/loras/`，两个文件均约 2.78 GB。preset 必须随 FL2VA/Ref2VA 主模型匹配，不能仅按素材是否带图片选择。
+
+下载策略固定为「先测速、再选路径」：HuggingFace 文件优先用仙宫云官方镜像 `http://hf.x-gpu.com`（单文件替换域名 + `wget -nc -P`，仓库用 `HF_ENDPOINT` + `hf download`），实测 300–440 MB/s；GitHub Release 直连也可先测速（本实例约 24.5 MiB/s）。只有在专属镜像不可用时才用通用 hf-mirror 加 aria2 16 连接（约 15 MiB/s，且可能 TLS 中断），最后才本机下载后 SFTP 上传。

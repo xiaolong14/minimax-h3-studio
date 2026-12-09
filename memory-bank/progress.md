@@ -1,0 +1,64 @@
+# 项目现状
+
+## Tela × MiniMax H3
+
+2026-12-08，已将开源无限画布 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT，约 10.8k Star）浅克隆到 `代码/infinite-canvas/`，保留其独立 Git 历史（提交 `a848b46`），并在主仓库 `.gitignore` 中排除该目录。本机 Node 22.23.2 + pnpm 12.6.0 下 `pnpm install --frozen-lockfile` 成功，`pnpm dev` 启动于 `http://127.0.0.1:17371`，数据目录为 `~/.infinite-canvas/workspace`。浏览器验证主页标题「无限画布 · 本地工作台」，侧栏、创作面板、画布入口和主题切换均正常渲染；控制台仅一条外部提示词源 502，不影响使用。首次启动曾报通用启动错误，原样重试后恢复正常。
+
+2026-12-08，先完成 API Key 任务与网页任务共用展示修复，再在 `MimaxH3-Studio` 内建立独立 Git 仓库。基线提交为 `e45eb43`，没有提交本地 608 MB Tela 安装包，`代码/resource/SHA256SUMS.txt` 保留在仓库。API/Studio 共用任务回归覆盖两类任务列表、默认网页任务过滤、API 输出白名单、参考素材顺序、原始文件名和 `API Key` 来源标记。
+
+2026-12-08，UI 重构完成。`代码/index.html` 与 `代码/studio.css` 对齐 Google Flow 的创作工作区方向，采用深色工作区、顶部主导航、左侧工作区导航、中央创作表单、右侧输出监视器、任务状态面板、作品卡片和详情检视器。保留原有 DOM ID 与 `studio.js` 入口，因此未改变视频生成、上传、任务轮询、作品复用、API 接入和 GPU/内存状态接口。桌面 1440×900 和移动 390×844 无头浏览器检查通过，页面无运行时异常。未在本地启动 Tela 或执行视频生成。
+
+配套代码默认使用 Tela v0.5.1。网页与视频 API 的 Ref2VA 接收最多 16 段引导视频和 4 条外部音频，后者超过单条时使用临时 RefMod。启动器在八个权重文件均存在时跳过 ModelScope 清单请求与权重读取；缺失文件才下载，按完整字节数保存，未完成下载时不启动 Studio。模拟 HTTP 验证覆盖提交、数量上限、指定音轨、静音、临时文件清理和旧单音频请求。GPU 推理与多音色效果以部署后的实际成片为准。[多参考说明](../README.md#图生与多参考) · [DSW 部署](../文档/DSW部署.md#4-下载完成后启动页面)
+
+本地配套资产默认横屏 480P（864×480）、73 帧（约 3 秒）、自动显存预算。三种模式均可选横竖 480P、720P、原生 1080P 档、常用比例及自定义尺寸。宽高按 Tela 规则对齐到 32 的倍数，总像素数上限为 2,088,960。点击生成时启动 Tela，显存预算传给 `tela serve --vram-budget`，可选 6/8/12/16gb 或 auto。
+
+本地已支持停止任务、FL2VA 首帧和尾帧、Ref2VA 图像和视频与音频混用，以及生成声音、沿用输入音轨和静音。HTTP 和模拟推理测试覆盖了这些路径，使用方式见 [DSW 部署文档第 4 节](../文档/DSW部署.md#4-下载完成后启动页面)。
+
+Studio 从加载起按秒显示任务耗时，刷新后由 SQLite 任务快照恢复计时。预览读取视频元数据以显示成片时长。运行状态并列显示显存和主机内存用量，有更小的 cgroup 限额时显示容器内存用量。DSW A10 的 `dsw-2469176` 已部署并验证，用默认六步和 6GB 预算生成 3.04 秒视频，冷启动总耗时 167 秒。见 [DSW 部署文档第 4 节](../文档/DSW部署.md#4-下载完成后启动页面)。
+
+Sora 风格的 `/v1/videos` 提供 H3 文生、首尾帧图生、多参考三个模型 ID，支持自定义尺寸、3–15 秒创建、查询、分页、取消、删除、二进制下载、Ref2VA 重混与编辑及 FL2VA 尾帧续片。SQLite 队列供页面和 API 共用，默认 1,000 个未完成任务。OpenAI Python SDK、容量、取消、重启恢复及 FFmpeg 成片通过本地模拟测试。角色注册接口返回 501。见 [配套资产 README 的 API 接入](../README.md#接入-openai--sora-视频-api)。
+
+页面和 API 共用 Pika 质量档，默认六步，高质量八步。DSW A10 的 `dsw-2469176` 已部署此版，验证三个模型列表、排队取消和 MP4 下载。文生 API 以 6GB 预算、8 步生成了 864×480、3.000 秒的 H.264 视频，冷启动约 173 秒。6 步与 8 步的同条件画质对比、长片和续片仍待实测。
+
+本地 HTTP 模拟也覆盖横竖 1080P 档、自定义尺寸、6GB 默认值及尺寸校验。DSW A10 当前版在默认 6GB 预算下已实测横屏 480P、约 3 秒的文生视频，冷启动总耗时 103.4 秒。此前 16GB 实测验证了后台任务与同标签刷新恢复。1080P 成片仍待 GPU 实测，已有数据和部署入口见 [DSW 部署文档](../文档/DSW部署.md)。
+
+仙宫云 RTX 4090 D 24 GiB 实例已用 Tela v0.4.3、Spark 和 6GB 显存预算跑通默认文生视频。`ffprobe` 验证 H.264 和 AAC、864×480、73 帧、3.042 秒，Tela 生成约 28.7 秒，推理服务冷启动约 33.5 秒。实例端口 7860 已通过 HTTPS 验证。应用和 8 个已校验权重在 `/root/tela-h3`，开机脚本和桌面快捷方式见 [仙宫云部署文档](../文档/仙宫云部署.md)。
+
+仙宫云 MiniMax H3 Studio 社区镜像已使用修复版快照替换原镜像文件。原社区链接、封面、描述和 `7860` 自定义端口服务已复核。源实例在储存后自动恢复运行，启动脚本使用已有模型清单，公网健康检查返回 HTTP 200。
+
+仙宫云 RTX 4090 D 24 GiB 实例已部署带任务计时、内存状态、Pika 质量选择和 SQLite 任务队列的 Studio。公网主页与本地页面哈希一致，默认六步、6GB 显存预算实测生成 864×480、3.042 秒的 H.264/AAC 视频，Tela 生成约 33.2 秒，从任务启动到完成约 57.2 秒。该实例未配置第三方视频 API 密钥。
+
+本地 Studio 已实现「暗色放映室」的创作、任务、作品库与作品详情。网页生成和 API Key 创建的任务都会进入网页任务与作品列表，详情显示来源、提示词、参数、素材名称及多参考提交顺序。网页历史作品可以播放、搜索、筛选及批量下载，也可将参数和素材按原槽位与顺序带回创作，并提交一条独立的新任务。本地浏览器连接实际 Studio HTTP 服务和模拟 Tela，已验证首尾帧、多参考复用、旧记录兼容、后台下载、停止、失败重试及 Sora API 鉴权回归。更新流程见 [DSW 部署文档](../文档/DSW部署.md#已部署实例更新代码)。
+
+Studio API Key 首次启动默认初始化为 `sky-defaultjshdakl23456`，实例 ID 从环境或 `/proc/1/environ` 读取并保存到运行目录中 0600 权限的密钥文件。API 接入面板自动读取当前网页请求携带的完整 Cookies，包括 HttpOnly，并允许随机轮换 Key。Playwright 验证 Cookie 读取、复制和面板关闭后清空；公网 `/v1/models` 使用 Bearer Key 且不带 Cookie 返回 HTTP 200。仙宫云 RTX 4090 实例已部署并通过公网页面检查。Tela v0.5.1 在 6GB 预算下生成 864×480、73 帧、3.042 秒 H.264/AAC 视频，推理约 31 秒，总耗时约 51 秒。
+
+2026-12-07，新仙宫云实例 `1g7205qcrfbig2ev`（SSH 端口 40667）已部署当前 Studio 和 Tela v0.5.1。实例缺少 v0.5.1 时，服务器直连 GitHub 出现 TLS EOF；改用本地 `代码/resource/tela-linux-x86_64 .tar.gz` 上传，远端 SHA-256 与官方值一致，平均 1.26 MiB/s。已删除旧 Tela v0.4.3 安装目录及压缩包，无旧版备份；模型权重保留在 `/root/tela-h3/runtime`。公网主页、`/api/health` 和 Bearer Key 鉴权的 `/v1/models` 均返回 HTTP 200，三个 H3 模型均列出，任务队列为空。实例卡片地址为 `https://1g7205qcrfbig2ev-7860.container.x-gpu.com`。本次没有重新执行 GPU 视频生成。
+2026-12-07，Studio 网页和 API 未指定显存预算的默认值从 6GB 改为 auto；页面初始选项、服务端回退值和 DSW 启动示例已同步。
+
+2026-12-07，新仙宫云实例 `7krr0cswa1m4lbvs`（SSH 端口 49825）完成部署复核：Studio 八个文件与本地最新版 SHA-256 全部一致，Tela 使用 v0.5.1（`sfumato tela 0.5.1`，安装包 SHA-256 `7bc1b9b8...`）。模型为镜像只读链接，保留在 `/root/tela-h3/runtime/models`。服务以独立会话重启，公网主页、`/api/health` 和 Bearer Key 的 `/v1/models` 均返回 HTTP 200，三个 H3 模型列出，任务队列为空。实例卡片地址为 `https://7krr0cswa1m4lbvs-7860.container.x-gpu.com`。本次未重新执行 GPU 视频生成。
+
+2026-12-08，Studio 前端改为完全采用 AURA（灵光）的对话式三栏结构：左创作记录、中对话创作、右画布；素材库与任务队列为右侧 offcanvas，设置弹窗含运行状态与 API 接入，保留浅深主题。Bootstrap 5.3.3 与 Bootstrap Icons 1.11.3 已复制到 `代码/vendor/`，`server.py` 增加只读 `/vendor/` 白名单路由。创作会话、草稿、收藏和消息保存在 localStorage；上传、提交、轮询、停止、作品搜索/筛选/排序/分页/批量 ZIP/详情/复用与参数回填全部走既有 HTTP 接口，函数级中文注释。浏览器验证 7860 页面：AURA 三栏布局、主题切换、三种模式的上传入口、高级面板、空提示词校验、任务面板与作品库 offcanvas 均正常，无控制台错误；`/api/upload` 和 Bearer Key 的 `/v1/models`、`/v1/videos` 均返回正常。本机未安装 Tela，未执行 GPU 生成。2026-12-08 追加修正：灵感卡改用 4 张本地实拍照片（`代码/vendor/images/idea-*.jpg`，来源 Unsplash），品牌标识恢复为五柱 logo；画幅、时长、质量、显存、声音及作品库筛选改为 Bootstrap 下拉菜单并统一向上展开；隐藏对话区滚动条，模式按钮不再换行，输入区改为两列栅格。浏览器验证图片加载、下拉选择与页面不滚动均通过。
+
+2026-12-08，无限画布预置本地 H3 渠道并联动启动。`use-config-store.ts` 新增「MiniMax H3 Studio（本地）」渠道：`http://127.0.0.1:7860/v1`，分组「本地推理」，模型 `minimax-h3-t2v/i2v/r2v` 均使用 Videos 协议，默认 Key 为 `sky-defaultjshdakl23456`。新工作区直接带此渠道，旧工作区在加载渠道时补齐并持久化，不覆盖已有渠道。`apps/cli/src/h3-studio.ts` 在画布启动时探测 7860，未运行则拉起 `server.py`，数据目录为 `<工作区>/h3-studio`，画布退出时结束子进程；`H3_STUDIO_AUTOSTART=0` 可关闭，`H3_STUDIO_SERVER`、`H3_STUDIO_PYTHON`、`H3_STUDIO_PORT` 可覆盖默认值。浏览器验证渠道及三个模型刷新后保留；CLI 日志确认 H3 页面服务在 7860 就绪，`/v1/models` 返回三个模型。
+
+2026-12-08，按用户截图清理入口：无限画布渠道新增页移除赞助商渠道推荐整块及不再使用的常量，状态栏 GitHub 图标改为问题反馈弹层（点击显示「问题反馈：wx: lw26math」，不再跳转）；H3 输入区下拉取消 300px 限高并改为按视口收缩的 420px，实测画幅 11 个选项完整展开、无内部滚动，对话区与下拉均无可见滚动条，页面不产生额外滚动。
+
+2026-12-08，产品名称由「无限画布」改为「次元创作」：侧栏品牌、本地工作台标签页标题、网页版首页、画布库标题、新建画布与导出文件名、桌面窗口标题与 productName、Agent 与插件提示词、MCP 操作说明均已更新；包名、数据目录、存储键和全局运行时标识保持不变，以免破坏已有数据与插件。浏览器验证标签页标题为「次元创作 · 本地工作台」，首页与画布页均不再出现「无限画布」，控制台无新增报错。
+
+次元创作的预置 H3 渠道使用专用 OpenAI 兼容脚本。创作页和画布视频节点支持首尾帧、混合参考与 H3 高级参数。协议回归和本地模型执行器接入真实 Studio HTTP 的模拟推理验收已覆盖三种模型、任务查询与下载，Studio 队列记录确认了首尾槽位、混合素材顺序和推理参数。真实成片验收见 [待验收](../代码/infinite-canvas/apps/docs/content/docs/progress/pending-test.mdx)。
+
+2026-12-08，部署手册改为以次元创作为主入口：DSW 与仙宫云均保留双端口（次元创作 7861、H3 Studio 7860），补充 Node 22 / pnpm、上传、`pnpm build:cli`、启动参数、端口服务与入口地址；仙宫云开机脚本先后台启动次元创作再前台启动 Studio。两份文档和 README 新增 Tela 存储位置表：本地备用包 `代码/resource/tela-linux-x86_64 .tar.gz`，服务器缓存 `downloads/tela-linux-x86_64-v0.5.1.tar.gz`，解压到 `software/tela-v0.5.1/`，权重、venv、成片和日志位于同一运行根目录。部署内容尚未在云端实例实测。
+
+2026-12-08，仙宫云实例 `ewl47w76ugv5oj6x`（SSH 端口 34833）完成 Tela v0.5.8 与 AnyFlow 2.0 部署。Tela 使用 cu134 构建（`sfumato tela 0.5.8`，abi v5，SHA-256 `ab84b671...`），旧 v0.5.1 安装目录在升级验证后删除。Studio 九个文件、`doctor.sh` 与 `vendor/` 已同步，`infinite-canvas/` 源码部署在服务器并安装 Node 22.12.0 + pnpm 12.6.0，Linux 依赖 593 MB，`pnpm build:cli` 重新构建。新增 `/scripts/start.d/canvas-7861.sh` 开机自启：先等 7860 健康，再以 `INFINITE_CANVAS_HOST=0.0.0.0` 启动 7861；删除残留的 `comfyui.sh`。服务器原有 venv 缺 pip，安装 `python3-venv` 后重建。AnyFlow 两个四步适配器（各 2,781,163,424 字节）经 hf-mirror 下载，safetensors 头校验均 629 个张量、0 越界。网页质量下拉新增「AnyFlow 2.0 · 4 步」，后端按模式传 `preset=anyflow2-t2va` 或 `anyflow2-ref2va` 并传 `steps=4`。公网 7860 与 7861 均返回 200，Studio 健康 `idle`、队列为空；AnyFlow 四步实际出片尚未实测，用户中断了自动测试。
+
+2026-12-08 晚，次元创作同步到最新提交 `859248e`（feat: 在次元创作接入 H3 混合素材和高级参数，30 个文件）。打包时 `tar --exclude "infinite-canvas/node_modules"` 不会排除嵌套目录，改用 `--exclude=*/node_modules --exclude=*/.git --exclude=*/dist` 后包体从 221.67 MiB 降到 6.77 MiB。服务器保留现有 Linux `node_modules`，解压覆盖后执行 `pnpm build:cli`（16.26 秒，dist/index.js 465K），重启 7861 后公网 200。
+
+2026-12-08，AnyFlow 图生任务报 `checkpoint 'Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors' not found`。原因是 Tela v0.5.8 的 `presets/anyflow2-ref2va.txt` 写死 Singularity v1.3，而镜像模型为 `minimax_h3_ref2va_pruned_int8_convrot.safetensors`；文生 preset 不写 checkpoint 所以正常。已修正服务器预设并重启 Studio，同时给 `bootstrap.py` 增加 `patch_presets()`，安装后自动同步为实际 ref2va 文件名。
+
+2026-12-08，Singularity v1.3 int8 模型（20,967,647,456 字节）已下载到 `runtime/models/diffusion_models/`，safetensors 校验 933 个张量、0 越界；`anyflow2-ref2va.txt` 已恢复官方 checkpoint。下载过程：`hf.x-gpu.com` 前 16.8 GB 可达 130–228 MB/s，但在 16.8 GB 处被服务器断开且不支持 Range；最终用 hf-mirror + aria2 16 连接续传完成。重启时中断了正在执行的任务 `31b5bdd87...`，Studio 已重新拉起（7860 健康、idle），任务需重新提交。
+
+2026-12-09 03:43，已部署最新 Studio 代码与 infinite-canvas 提交 `27e59a8`（启动不因缺依赖退出、新增环境自检、顶部提示、生成前拦截）。本轮新增 `applog.py`、`preflight.py` 两个模块，`server.py` 已接入 `/api/preflight`。服务器 preflight 自检 10 项全部 ok（error 0 / warn 0），可用模式 text、image、references，7860 与 7861 公网均 200。部署时曾因漏传 `applog.py` 导致 `ModuleNotFoundError`，补传后恢复。
+
+次元创作与 H3 Studio 已拆分推理方案、主模型、采样和视频 VAE 编解码设置。高级参数经 H3 兼容 API 转为 Tela 启动参数，旧 `quality` 请求继续使用旧档位。192 项模型调用协议测试通过，Studio 无头浏览器和模拟 Tela 验证了提交、刷新保留、作品复用和配置相同时进程复用，FFmpeg 确认了 API 的 4:4:4 输出。新组合仍需实际 GPU 成片验证。参数含义、兼容条件和入口见 [主模型、推理方案与解码](../README.md#主模型推理方案与解码)。
+
+2026-12-09，H3 Studio 改为"服务永远能起来，缺依赖只提示"。新增 `代码/applog.py`（控制台与 `logs/studio.log` 同写，5 MiB 轮转保留 3 份，`TELA_LOG_LEVEL` 调级别，旧 `print` 经 tee 一并落盘）和 `代码/preflight.py`（只读自检：架构、Python、Tela 可执行、8 个权重与 `.part` 残留、AnyFlow 适配器、FFmpeg、GPU/显存/CUDA、运行目录可写、磁盘余量、vendor 静态资源；任何检查自身异常都降级为 warn，不阻断）。`server.py` 启动链逐项兜底：`DATA_ROOT` 不可写切临时目录、任务库打不开降级临时库再到内存库、端口被占顺延最多 10 个、缺锁只警告；`/api/health` 改为始终 200 并用 `state=starting` 表示推理服务未起、附带 `preflight` 与 `log_path`，新增 `/api/preflight` 支持重新检查；`/api/render` 提交前按模式核对依赖，缺东西返回 409 带 `blockers`，不让用户排到队尾白等。`bootstrap.py` 的平台、磁盘、GPU、Tela 安装、权重下载、`tela doctor` 全部改为警告后继续，GPU 未就绪时跳过权重下载；页面顶栏提示条写清"缺什么、怎么补、当前可用模式"，生成失败气泡只给一句人话加一句处理建议，完整日志留文件。已在 Windows 上只读跑通 `preflight.run_checks`（4 error / 2 warn / 4 ok，JSON 可序列化，拦截返回 `mode_text`）；未在 GPU 实例验证真实出片与启动流程。
