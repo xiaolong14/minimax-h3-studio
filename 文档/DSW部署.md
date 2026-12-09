@@ -41,8 +41,8 @@ Tela 不随 Studio 代码提交，本地备用包和服务器上的安装位置�
 
 | 内容 | 位置 |
 |---|---|
-| 本地备用安装包（当前） | `06-配套资产/代码/resource/tela-linux-x86_64-v0.5.8-cu134.tar.gz`（约 460 MiB） |
-| 本地备用安装包（回滚） | `06-配套资产/代码/resource/tela-linux-x86_64-v0.5.1.tar.gz`（约 580 MiB） |
+| 本地备用安装包（当前） | `MimaxH3-Studio/代码/resource/tela-linux-x86_64-v0.5.8-cu134.tar.gz`（约 460 MiB） |
+| 本地备用安装包（回滚） | `MimaxH3-Studio/代码/resource/tela-linux-x86_64-v0.5.1.tar.gz`（约 580 MiB） |
 | 本地校验文件 | `代码/resource/SHA256SUMS.txt` |
 | 服务器安装包缓存 | `/tmp/tela-h3-runtime/downloads/tela-linux-x86_64-v0.5.8.tar.gz`（cu134 包） |
 | 解压后的 Tela | `/tmp/tela-h3-runtime/software/tela-v0.5.8/` 下的 `tela` 可执行文件 |

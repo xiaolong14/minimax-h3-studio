@@ -9,10 +9,10 @@
     运行数据、日志和素材库，避免更新包过重。
 
 .PARAMETER OutputDir
-    输出目录。默认放在 06-配套资产/dist-update。
+    输出目录。默认放在 MimaxH3-Studio/dist-update。
 
 .PARAMETER IncludeAssets
-    额外包含 06-配套资产/素材（Logo、截图等）。默认不包含。
+    额外包含 MimaxH3-Studio/素材（Logo、截图等）。默认不包含。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\脚本\package-update.ps1

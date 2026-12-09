@@ -7,7 +7,7 @@
 ## 目录结构
 
 ```text
-06-配套资产/
+MimaxH3-Studio/
 ├── README.md                # 项目说明、共用功能与 API 接入
 ├── 代码/                    # 部署到服务器的配套文件
 │   ├── start.sh
