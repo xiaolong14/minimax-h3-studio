@@ -42,6 +42,8 @@ MimaxH3-Studio/
 
 部署后以 **次元创作** 为主入口（7861），H3 Studio（7860）作为它的本地视频渠道。次元创作启动时自动预置「MiniMax H3 Studio（本地）」渠道，地址 `http://127.0.0.1:7860/v1`，包含 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v` 三个模型；本地模式由服务端转发模型请求，保留回环地址即可。
 
+如果「设置 → 渠道」中 H3 模型仍显示「Videos 协议视频」，两张图会在次元创作的通用脚本中被拦截。使用 CLI 构建版时，在 `代码/infinite-canvas/` 下运行 `pnpm install --frozen-lockfile` 和 `pnpm build:cli`，再用同一工作区重启工作台并刷新页面。预置渠道中的三个模型应显示「MiniMax H3 Studio（OpenAI 兼容）」。手动添加的渠道可以在模型行点击当前调用方式，选择同名脚本。用 `minimax-h3-i2v` 按首帧、尾帧顺序添加两张图再提交。
+
 Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TELA_DATA_ROOT`（默认 `/tmp/tela-h3-runtime`），由它设置 `TELA_BIN`、模型目录和 `PATH`，不要再直接启动 `server.py`。`H3_STUDIO_AUTOSTART=0` 可关闭自动启动，改为手动执行 `代码/start.sh`；`H3_STUDIO_BOOTSTRAP` 和 `H3_STUDIO_SERVER` 可覆盖脚本路径。
 
 本版使用官方 **Tela v0.5.8 Linux x86_64 预编译包（cu134 构建）**，启动器默认下载 `tela-linux-x86_64-cu134.tar.gz` 并校验 SHA-256 `ab84b671...`。本地 `代码/resource/` 保留两份带版本号的备用包：`tela-linux-x86_64-v0.5.8-cu134.tar.gz`（当前版本）和 `tela-linux-x86_64-v0.5.1.tar.gz`（旧版回滚），另有 `SHA256SUMS.txt`。解压与运行都在 GPU 服务器上完成，安装后的位置、缓存目录和权重路径见两份部署文档。
