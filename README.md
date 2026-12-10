@@ -140,7 +140,7 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 | 调度 `shift` 与 `knots` | `shift` 分别调整视频与音频的噪声调度，例如 `12/3`。`knots` 直接指定递减的视频噪声表，以 0 结尾。三个数对应两步，和显式步数须一致。 |
 | 视频 VAE 编码 `vae_video_enc` | 把首尾帧和视觉参考转换成模型使用的潜变量，可选择 INT8 或 FP16。 |
 | 视频 VAE 解码 `vae_video_dec` | 把采样后的潜变量还原成画面。可选 INT8、INT8:BF16、INT4。INT4 依赖 SM 86/89。 |
-| 成片压缩 `crf` 与 `pix_fmt` | H.264 的 CRF 为 0–51，越小压缩损失越少。4:2:0 播放兼容性更好，4:4:4 保留更多颜色细节。这两项作用于输出视频。 |
+| 成片压缩 `crf` 与 `pix_fmt` | H.264 的 CRF 为 0–51，越小压缩损失越少。4:2:0 播放兼容性更好，4:4:4 保留更多颜色细节。这两项按单次生成应用，不会重启推理服务。 |
 
 例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [Tela v0.5.8 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md)
 
@@ -256,6 +256,6 @@ PY
 - `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载，`doctor.sh` 检查 Python、Tela、GPU 以及次元创作需要的 Node、pnpm 和构建产物。
 - `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。
 - 文生和图生使用 FL2VA，多参考使用 Ref2VA，切换主模型时会重新加载。
-- 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用。多参考 Pika 与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA Pika 使用官方 LoRA 和固定噪声表。保存的作品可复用其推理、解码和成片设置。
+- 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用。CRF 和像素格式作为单次生成参数传递，不触发推理服务重启。多参考 Pika 与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA Pika 使用官方 LoRA 和固定噪声表。保存的作品可复用其推理、解码和成片设置。
 
 [Tela v0.5.8](https://github.com/sfumato-ai/tela/releases/tag/v0.5.8) · [Tela 使用文档](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md) · [AnyFlow 2.0 适配器](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) · [ModelScope H3 权重](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) · [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex)

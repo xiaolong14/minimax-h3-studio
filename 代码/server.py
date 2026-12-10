@@ -501,12 +501,11 @@ def tela_model_args(mode: str, options: dict, quality: str, preset: str | None =
     if "vae_video_enc" in options:
         args.extend(("--quant", f"vae-video-enc={options['vae_video_enc']}"))
     # 采样参数仅在当前请求没有交由官方 preset 托管时传给 serve。
-    # CRF 和像素格式只影响编码，可始终独立覆盖。
     defaults = {
         "anyflow": {"sampler": "euler", "cfg": 1.0, "shift": "12/3"},
         "base": {"sampler": "euler", "cfg": 4.5, "shift": "6/3"},
     }.get(profile, {})
-    for field in (("sampler", "cfg", "shift") if preset is None else ()) + ("crf", "pix_fmt"):
+    for field in (("sampler", "cfg", "shift") if preset is None else ()):
         value = options.get(field)
         if value is None and preset is None:
             value = defaults.get(field)
@@ -748,6 +747,12 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
             quality = request_quality(job.request)
             profile = options.get("inference", inference_profile_for_quality(quality))
             steps = payload.get("steps", inference_steps(options, quality))
+            if not job.video:
+                # 从任务设置填入本次请求，也兼容升级前已排队的任务快照。
+                payload = {
+                    **payload,
+                    **{field: options[field] for field in ("crf", "pix_fmt") if field in options},
+                }
             steps_label = f"{profile} · {steps} 步 · 视频解码 {options.get('vae_video_dec', 'int8')}"
             print(f"[生成开始] {job.job_id} · {label} · {output_name} · {width}x{height} · {payload['frames']} 帧 · {steps_label} · 显存预算 {vram_budget}", flush=True)
             if keyframe:
