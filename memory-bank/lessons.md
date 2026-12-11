@@ -80,6 +80,8 @@ Tela v0.5.8 的 `presets/anyflow2-ref2va.txt` 写死 `checkpoint=Minimax-h3_Sing
 
 部署更新必须运行 `脚本/package-update.ps1`，不要用临时压缩命令替代。脚本会收集 H3 Studio、次元创作源码和文档，排除依赖、模型、构建产物与运行数据，并检查必需文件和 ZIP 内容。生成结果位于 `dist-update/`，交付前核对清单中的 SHA-256。
 
+脚本的 `$StudioFiles` 是固定白名单，新增 `代码/*.py` 运行模块时必须同步加入，否则打包能成功但服务器启动会缺模块。2026-12-11 已补齐此前漏掉的 `applog.py`、`preflight.py`；对照方式为 `Get-ChildItem 代码 -File` 与白名单逐项比对。
+
 ## 运行环境自检与日志
 
 H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，排查成本高。现行约定：服务永远启动，缺依赖只提示。自检实现放在 `代码/preflight.py`，只读、不下载、不写业务数据，每个检查用 `_guard` 包裹，自身异常降级成 warn；结论挂在 `/api/health.preflight`，`/api/preflight` 供页面"重新检查"，`blockers_for(mode, profile)` 供提交前拦截。自检未跑过时按 fail-open 放行，避免误拦正常生成。
