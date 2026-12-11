@@ -43,6 +43,14 @@ MODEL_REPO_ID = "Comfy-Org/MiniMax-H3"
 MODEL_REVISION = "master"
 XGC_IMAGE = os.environ.get("TELA_XGC_IMAGE") == "1"
 XGC_IMAGE_LINKS = Path("/.xgcos/.links")
+PUBLIC_MODEL_ROOTS = [
+    Path("/.autodl-model/data"),  # AutoDL 公共模型库挂载点
+]
+PUBLIC_MODEL_ROOTS.extend(
+    Path(item).expanduser().resolve()
+    for item in os.environ.get("TELA_PUBLIC_MODEL_ROOTS", "").split(os.pathsep)
+    if item.strip()
+)
 PERSISTENT_ROOTS = [
     Path("/mnt/workspace").resolve(),
     Path("/mnt/systemDisk").resolve(),
@@ -90,9 +98,29 @@ def is_xgc_image_link(path: Path) -> bool:
     )
 
 
+def is_public_model_link(path: Path) -> bool:
+    """判断模型文件是否为公共模型库的只读软链；没有对应挂载的平台返回 False，原有判定不受影响。"""
+    if not path.is_symlink():
+        return False
+    try:
+        target = path.resolve(strict=True)
+    except OSError:
+        return False
+    if not target.is_file():
+        return False
+    for root in PUBLIC_MODEL_ROOTS:
+        try:
+            target.relative_to(root)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
 def model_files_ready(root: Path) -> bool:
     return all(
-        path.is_file() and (is_below(path, root) or is_xgc_image_link(path))
+        path.is_file()
+        and (is_below(path, root) or is_xgc_image_link(path) or is_public_model_link(path))
         for _, relative in MODEL_FILES
         for path in (root / "models" / relative,)
     )
@@ -627,6 +655,7 @@ def download_models(root: Path) -> None:
         or not (
             is_below(root / "models" / relative, root)
             or is_xgc_image_link(root / "models" / relative)
+            or is_public_model_link(root / "models" / relative)
         )
     ]
     if model_files_ready(root) and not XGC_IMAGE:

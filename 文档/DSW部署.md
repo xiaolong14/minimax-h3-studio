@@ -33,7 +33,7 @@ df -h /tmp
 
 缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.8 cu134 安装包并保留原包。[官方 cu134 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.8/tela-linux-x86_64-cu134.tar.gz)
 
-把本地 `代码/` 中的十一个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`doctor.sh`、`server.py`、`applog.py`、`preflight.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
+把本地 `代码/` 中的十一个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`doctor.sh`、`server.py`、`applog.py`、`preflight.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。`portal.py` 仅在需要把监听在 127.0.0.1 的服务包装成对外端口时使用（见 [AutoDL部署.md](AutoDL部署.md)），DSW 直连不需要。
 
 ### Tela 放在哪里
 

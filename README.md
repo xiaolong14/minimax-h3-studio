@@ -26,9 +26,11 @@ MimaxH3-Studio/
 │   ├── studio.js
 │   ├── video_api.py
 │   ├── video_jobs.py
+│   ├── portal.py             # 对外端口代理，改写来源头解决 403
 │   ├── infinite-canvas/     # 次元创作（主入口）
 │   └── resource/            # 本地备用的 Tela Linux 预编译包
 ├── 文档/
+│   ├── AutoDL部署.md
 │   ├── DSW部署.md
 │   └── 仙宫云部署.md
 ├── 脚本/
@@ -56,6 +58,7 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 |---|---|---|
 | 阿里云 DSW | [DSW部署.md](文档/DSW部署.md) | 运行目录在 `/tmp`，支持 ModelScope 内网下载 |
 | 仙宫云 | [仙宫云部署.md](文档/仙宫云部署.md) | 应用与模型在 `/root/tela-h3`，支持镜像部署与开机自启 |
+| AutoDL | [AutoDL部署.md](文档/AutoDL部署.md) | 模型走公共库软链，6006/6008 经 `portal.py` 对外，无卡模式本地构建 CLI |
 
 ## 共用功能
 

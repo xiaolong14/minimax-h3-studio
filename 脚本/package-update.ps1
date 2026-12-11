@@ -177,6 +177,7 @@ $StudioFiles = @(
     "preflight.py",
     "video_api.py",
     "video_jobs.py",
+    "portal.py",
     "doctor.sh",
     "start.sh"
 )
