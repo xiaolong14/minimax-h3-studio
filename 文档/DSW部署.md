@@ -20,7 +20,7 @@ df -h /tmp
 | 内容 | 服务器路径 |
 |---|---|
 | 你上传的 Tela 安装包、操作文档 | `/mnt/workspace/minimax/` |
-| H3 Studio 配套文件，共九个 | `/mnt/workspace/minimax/studio/` |
+| H3 Studio 配套文件，共十一个 | `/mnt/workspace/minimax/studio/` |
 | 次元创作代码（主入口） | `/mnt/workspace/minimax/studio/infinite-canvas/` |
 | 次元创作工作区数据 | `/mnt/workspace/minimax/canvas-data/` |
 | 校验清单、模型、依赖环境、缓存、生成视频 | `/tmp/tela-h3-runtime/` |
@@ -33,7 +33,7 @@ df -h /tmp
 
 缺包时启动器从 GitHub 下载。服务器访问 GitHub 较慢时，可以从本地 `代码/resource/` 上传一次到 `/mnt/workspace/minimax/`。校验、解压和运行都在 GPU 服务器上完成。启动器使用内置的官方 SHA-256 校验 v0.5.8 cu134 安装包并保留原包。[官方 cu134 安装包](https://github.com/sfumato-ai/tela/releases/download/v0.5.8/tela-linux-x86_64-cu134.tar.gz)
 
-把本地 `代码/` 中的九个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`doctor.sh`、`server.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
+把本地 `代码/` 中的十一个配套文件上传到 Notebook 的 `/mnt/workspace/minimax/studio/`，使 `start.sh`、`bootstrap.py`、`doctor.sh`、`server.py`、`applog.py`、`preflight.py`、`index.html`、`studio.css`、`studio.js`、`video_api.py` 和 `video_jobs.py` 都在同一层。
 
 ### Tela 放在哪里
 
@@ -157,7 +157,7 @@ PY
 
 ## 4. 下载完成后启动页面
 
-全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查九个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。Studio 在这里是次元创作的视频渲染服务；日常主入口按第 5 节部署次元创作。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
+全部权重下载完成后，确认 GPU 实例正在运行，从任意目录执行下面整块命令。它会创建并进入代码目录，检查十一个配套文件和安装包，然后检查模型文件并启动。缺少文件时会显示具体路径并下载所需权重。旧命令若还在运行，先按 Ctrl+C 停止，再执行新命令。Studio 在这里是次元创作的视频渲染服务；日常主入口按第 5 节部署次元创作。需要启用第三方 API 时，先在同一个终端执行第 9 节的密钥配置块。
 
 ```bash
 (
