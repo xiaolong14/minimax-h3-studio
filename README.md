@@ -18,6 +18,8 @@ MimaxH3-Studio/
 │   ├── start.sh
 │   ├── bootstrap.py
 │   ├── doctor.sh             # 启动环境自检
+│   ├── applog.py             # 控制台与文件双写日志
+│   ├── preflight.py          # 运行环境只读自检
 │   ├── server.py
 │   ├── index.html
 │   ├── studio.css

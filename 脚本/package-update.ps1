@@ -172,6 +172,8 @@ $StudioFiles = @(
     "studio.js",
     "server.py",
     "bootstrap.py",
+    "applog.py",
+    "preflight.py",
     "video_api.py",
     "video_jobs.py",
     "doctor.sh",
