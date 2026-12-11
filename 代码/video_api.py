@@ -127,7 +127,8 @@ def h3_resolution_size(resolution, ratio):
         raise VideoAPIError(400, "ratio 须为 21:9、16:9、4:3、1:1、3:4 或 9:16。", param="ratio")
     width_ratio, height_ratio = (int(value) for value in ratio.split(":"))
     height = H3_RESOLUTION_HEIGHTS[resolution]
-    width = round(height * width_ratio / height_ratio)
+    # 宽度向上对齐到 32 的倍数：避免 round 出奇数被 clip_size 拒收（如 768P+16:9 的 1365），并与渲染分块规则一致
+    width = (round(height * width_ratio / height_ratio) + 31) // 32 * 32
     return f"{width}x{height}"
 
 
