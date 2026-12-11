@@ -711,20 +711,25 @@ for (const video of videoFixtures) {
 }
 
 const h3Error = { code: "render_failed", message: "模拟 H3 生成错误" };
-const h3Create = { method: "post", url: root + "/v1/videos", headers: bearer, response: { id: "video_task", status: "queued" } };
-const h3Query = { method: "get", url: root + "/v1/videos/video_task", headers: bearer };
+const h3Create = { method: "post", url: root + "/v2/video_generation", headers: bearer, response: { task_id: "video_task" } };
+const h3Query = { method: "get", url: root + "/v2/query/video_generation/video_task", headers: bearer };
 const h3Frame = { name: "image-1.png", type: "image/png", text: "image" };
-const h3Fields = (mode: string) => [["model", `minimax-h3-${mode}`], ["prompt", "测试提示词"], ["seconds", "3"], ["size", "864x480"]];
+const h3Data = (content: object[], extensions?: Record<string, unknown>, mode: "text" | "frames" | "reference" = "text") => ({
+    model: "MiniMax-H3", content, resolution: "768P", duration: 3,
+    ratio: mode === "frames" ? "adaptive" : "16:9", generate_audio: extensions?.audio !== "none",
+    aigc_watermark: false, response_format: "task", ...(extensions ? { extensions } : {}),
+});
+const h3Text = { type: "text", text: "测试提示词" };
 const h3Upload = (id: string, file: { name: string; type: string; text: string }): Step => ({
-    method: "post", url: root + "/v1/files", headers: bearer,
-    data: [["purpose", "user_data"], ["file", file]],
-    response: { id },
+    method: "post", url: root + "/v1/files/upload", headers: bearer,
+    data: [["purpose", "video_generation_input"], ["file", file]],
+    response: { file: { file_id: id }, base_resp: { status_code: 0, status_msg: "success" } },
 });
 fixtures.push({
-    id: "h3-studio-video",
+    id: "h3-studio-hailuo-v2-video",
     cases: [
         {
-            name: "独立提交 H3 主模型、推理方案、采样与解码选项",
+            name: "使用 H3 V2 JSON 请求并把推理、LoRA 和解码选项放入 extensions",
             input: {
                 model: "minimax-h3-t2v",
                 options: {
@@ -736,17 +741,17 @@ fixtures.push({
             },
             steps: [{
                 ...h3Create,
-                data: [
-                    ["inference", "anyflow"], ["checkpoint", "ref2va"], ["steps", "6"], ["sampler", "euler"],
-                    ["cfg", "1"], ["shift", "12/3"], ["knots", "1,.9,.8,.6,.4,.2,0"], ["lora_strength", "0.9"],
-                    ["vae_video_enc", "fp16"], ["vae_video_dec", "int8:bf16"], ["crf", "0"], ["pix_fmt", "yuv444p"],
-                    ...h3Fields("t2v"), ["audio", "generate"],
-                ],
+                data: h3Data([h3Text], {
+                    inference: "anyflow", checkpoint: "ref2va", steps: "6", sampler: "euler",
+                    cfg: "1", shift: "12/3", knots: "1,.9,.8,.6,.4,.2,0", lora_strength: "0.9",
+                    vae_video_enc: "fp16", vae_video_dec: "int8:bf16", crf: "0", pix_fmt: "yuv444p",
+                    size: "864x480",
+                }),
             }],
             result: { id: "video_task" },
         },
         {
-            name: "首尾图分别写入 input_reference 和 last_frame，扩展参数使用 H3 字段",
+            name: "首尾帧使用 H3 V2 原生 role，素材以 mm_file:// 引用",
             input: {
                 model: "minimax-h3-i2v", images: [imageUrl, lastImageUrl],
                 options: {
@@ -754,11 +759,20 @@ fixtures.push({
                     h3Quality: "high", h3Seed: "0", h3Spark: "false", h3VramBudget: "6gb", h3Audio: "none",
                 },
             },
-            steps: [{
-                ...h3Create,
-                data: [...h3Fields("i2v"), ["quality", "high"], ["seed", "0"], ["spark", "false"], ["vram_budget", "6gb"], ["audio", "none"],
-                    ["input_reference", h3Frame], ["last_frame", { ...h3Frame, name: "image-2.png" }]],
-            }],
+            steps: [
+                h3Upload("file-i1", h3Frame),
+                h3Upload("file-i2", { ...h3Frame, name: "image-2.png" }),
+                {
+                    ...h3Create,
+                    data: h3Data([
+                        h3Text,
+                        { type: "image_url", image_url: { url: "mm_file://file-i1" }, role: "first_frame" },
+                        { type: "image_url", image_url: { url: "mm_file://file-i2" }, role: "last_frame" },
+                    ], {
+                        quality: "high", seed: "0", spark: false, vram_budget: "6gb", audio: "none", size: "864x480",
+                    }, "frames"),
+                },
+            ],
             result: { id: "video_task" },
         },
         {
@@ -775,7 +789,16 @@ fixtures.push({
                 h3Upload("file-i1", h3Frame),
                 h3Upload("file-v", { name: "video-1.mp4", type: "video/mp4", text: "video" }),
                 h3Upload("file-i2", { ...h3Frame, name: "image-2.png" }),
-                { ...h3Create, data: [...h3Fields("r2v"), ["audio", "forced"], ["references", '["file-a","file-i1","file-v","file-i2"]'], ["source_audio", "file-a"]] },
+                {
+                    ...h3Create,
+                    data: h3Data([
+                        h3Text,
+                        { type: "audio_url", audio_url: { url: "mm_file://file-a" }, role: "reference_audio" },
+                        { type: "image_url", image_url: { url: "mm_file://file-i1" }, role: "reference_image" },
+                        { type: "video_url", video_url: { url: "mm_file://file-v" }, role: "reference_video" },
+                        { type: "image_url", image_url: { url: "mm_file://file-i2" }, role: "reference_image" },
+                    ], { audio: "forced", size: "864x480" }, "reference"),
+                },
             ],
             result: { id: "video_task" },
         },
@@ -784,7 +807,7 @@ fixtures.push({
             input: { model: "minimax-h3-t2v", audios: [audioUrl], options: { seconds: "3", size: null } },
             steps: [
                 h3Upload("file-a", { name: "audio-1.mp3", type: "audio/mpeg", text: "audio" }),
-                { ...h3Create, data: [...h3Fields("t2v").slice(0, 3), ["audio", "generate"], ["source_audio", "file-a"]] },
+                { ...h3Create, data: h3Data([h3Text], { source_audio: "mm_file://file-a" }) },
             ],
             result: { id: "video_task" },
         },
@@ -795,19 +818,59 @@ fixtures.push({
             error: /至少需要一张图片或一段视频/,
         },
         {
-            name: "H3 失败任务保留服务错误说明",
+            name: "H3 V2 失败任务保留服务错误说明",
             input: { taskId: "video_task" },
-            steps: [{ ...h3Query, response: { status: "failed", error: h3Error } }],
+            steps: [{ ...h3Query, response: { task: { status: "failed", error: h3Error } } }],
             result: { status: "failed", error: h3Error },
         },
         {
-            name: "已完成任务通过鉴权下载视频",
+            name: "Studio 的相对成片路径通过带鉴权的 API 下载",
             input: { taskId: "video_task" },
             steps: [
-                { ...h3Query, response: { status: "completed" } },
-                { ...h3Query, url: h3Query.url + "/content", responseType: "blob", response: videoBlob },
+                { ...h3Query, response: { task: { status: "succeeded", content: { url: "/v1/videos/video_task/content" } } } },
+                { method: "get", url: root + "/v1/videos/video_task/content", headers: bearer, responseType: "blob", response: videoBlob },
             ],
             result: { status: "completed", result: videoBlob },
+        },
+        {
+            name: "标准 MiniMax H3 V2 模型使用原生请求且不发送 Studio 扩展",
+            input: { model: "MiniMax-H3", options: { seconds: "6", size: "1280x720" } },
+            steps: [{
+                ...h3Create,
+                data: {
+                    model: "MiniMax-H3", content: [h3Text], resolution: "768P", duration: 6,
+                    ratio: "16:9", generate_audio: true, aigc_watermark: false, response_format: "task",
+                },
+            }],
+            result: { id: "video_task" },
+        },
+        {
+            name: "标准 MiniMax H3 首尾帧走原生素材上传和 content role",
+            input: { model: "MiniMax-H3", images: [imageUrl, lastImageUrl], options: { seconds: "4", size: "1280x720" } },
+            steps: [
+                h3Upload("file-i1", h3Frame),
+                h3Upload("file-i2", { ...h3Frame, name: "image-2.png" }),
+                {
+                    ...h3Create,
+                    data: {
+                        model: "MiniMax-H3",
+                        content: [
+                            h3Text,
+                            { type: "image_url", image_url: { url: "mm_file://file-i1" }, role: "first_frame" },
+                            { type: "image_url", image_url: { url: "mm_file://file-i2" }, role: "last_frame" },
+                        ],
+                        resolution: "768P", duration: 4, ratio: "adaptive", generate_audio: true,
+                        aigc_watermark: false, response_format: "task",
+                    },
+                },
+            ],
+            result: { id: "video_task" },
+        },
+        {
+            name: "标准 MiniMax H3-Max 拒绝 4 秒时长",
+            input: { model: "MiniMax-H3-Max", options: { seconds: "4" } },
+            steps: [],
+            error: /5–15 秒整数时长/,
         },
     ],
 });

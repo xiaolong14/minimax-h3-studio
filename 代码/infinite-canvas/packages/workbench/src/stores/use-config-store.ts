@@ -318,18 +318,20 @@ export async function loadChannelConfig() {
     const saved = await channels.load();
     const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
     let changed = false;
-    let normalized = initial.map(createModelChannel).map((channel) => channel.id !== "minimax-h3-local" ? channel : {
+    let normalized = initial.map(createModelChannel).map((channel) => ({
         ...channel,
-        groups: channel.groups.map((group) => group.id !== "minimax-h3-local-default" ? group : {
+        groups: channel.groups.map((group) => ({
             ...group,
             models: group.models.map((model) => {
-                // 本地执行会校验服务端保存的脚本 ID，升级旧预置模型时也要写回。
-                if (model.capability !== "video" || !Object.hasOwn(H3_VIDEO_MODES, model.name) || model.scriptId !== "openai-video") return model;
+                // H3 模型切换到原生 V2 协议后，升级旧渠道中保存的脚本 ID。
+                const h3Model = Object.hasOwn(H3_VIDEO_MODES, model.name) || /^minimax[-_ ]?h3(?:[-_ ]|$)/i.test(model.name);
+                if (model.capability !== "video" || !h3Model ||
+                    !["openai-video", "openai-multimodal-video", "h3-studio-video"].includes(model.scriptId ?? "")) return model;
                 changed = true;
                 return { ...model, scriptId: H3_VIDEO_SCRIPT_ID };
             }),
-        }),
-    });
+        })),
+    }));
     // 已有工作区若还没有本地 H3 渠道，补一条并持久化，老用户升级后也能直接选用。
     if (!normalized.some((channel) => channel.baseUrl.replace(/\/+$/, "") === H3_STUDIO_BASE_URL)) {
         normalized.push(createH3Channel());

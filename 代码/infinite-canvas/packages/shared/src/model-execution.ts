@@ -76,7 +76,7 @@ export type AudioModelRequest = {
     options: { voice: string; format: string; speed: string; instructions: string };
 };
 
-export const H3_VIDEO_SCRIPT_ID = "h3-studio-video";
+export const H3_VIDEO_SCRIPT_ID = "h3-studio-hailuo-v2-video";
 export const H3_VIDEO_SECONDS = { min: 3, max: 15 };
 export type H3VideoMode = "text" | "frames" | "reference";
 export const H3_VIDEO_MODES: Readonly<Record<string, H3VideoMode>> = {

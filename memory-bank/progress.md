@@ -47,7 +47,7 @@ Studio API Key 首次启动默认初始化为 `sky-defaultjshdakl23456`，实例
 
 2026-12-08，产品名称由「无限画布」改为「次元创作」：侧栏品牌、本地工作台标签页标题、网页版首页、画布库标题、新建画布与导出文件名、桌面窗口标题与 productName、Agent 与插件提示词、MCP 操作说明均已更新；包名、数据目录、存储键和全局运行时标识保持不变，以免破坏已有数据与插件。浏览器验证标签页标题为「次元创作 · 本地工作台」，首页与画布页均不再出现「无限画布」，控制台无新增报错。
 
-次元创作的预置 H3 渠道使用专用 OpenAI 兼容脚本。创作页和画布视频节点支持首尾帧、混合参考与 H3 高级参数。协议回归和本地模型执行器接入真实 Studio HTTP 的模拟推理验收已覆盖三种模型、任务查询与下载，Studio 队列记录确认了首尾槽位、混合素材顺序和推理参数。真实成片验收见 [待验收](../代码/infinite-canvas/apps/docs/content/docs/progress/pending-test.mdx)。
+2026-12-11，次元创作预置 H3 渠道改用 MiniMax H3 V2 原生多模态协议。素材经 `/v1/files/upload` 上传并以 `mm_file://` 引用，首尾帧和多参考通过 `content` 的 `role` 表达；Tela 推理方案、LoRA、采样、解码和本地显存等设置放入 `extensions`，Studio 再映射进原有推理队列。旧渠道脚本 ID 在加载时迁移。通用 OpenAI `/v1/videos` API 与调用脚本保留给其他服务使用。内置模型调用脚本测试 195 项通过。协议和人工验收项见 [内置调用脚本文档](../代码/infinite-canvas/apps/docs/content/docs/development/builtin-call-scripts.mdx#视频协议) 与 [待验收](../代码/infinite-canvas/apps/docs/content/docs/progress/pending-test.mdx)。真实 Studio 请求和 GPU 成片仍需部署后验收。
 
 2026-12-08，部署手册改为以次元创作为主入口：DSW 与仙宫云均保留双端口（次元创作 7861、H3 Studio 7860），补充 Node 22 / pnpm、上传、`pnpm build:cli`、启动参数、端口服务与入口地址；仙宫云开机脚本先后台启动次元创作再前台启动 Studio。两份文档和 README 新增 Tela 存储位置表：本地备用包 `代码/resource/tela-linux-x86_64 .tar.gz`，服务器缓存 `downloads/tela-linux-x86_64-v0.5.1.tar.gz`，解压到 `software/tela-v0.5.1/`，权重、venv、成片和日志位于同一运行根目录。部署内容尚未在云端实例实测。
 

@@ -1063,7 +1063,7 @@ class TelaPageHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         route = urlsplit(self.path)
         path = route.path
-        if path.startswith("/v1/"):
+        if path.startswith(("/v1/", "/v2/")):
             self.handle_video_api("GET")
             return
         if path in PAGE_FILES:
@@ -1131,7 +1131,7 @@ class TelaPageHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         route = urlsplit(self.path)
-        if route.path.startswith("/v1/"):
+        if route.path.startswith(("/v1/", "/v2/")):
             self.handle_video_api("HEAD")
         elif route.path == "/api/works/download":
             self.handle_batch_download(parse_qs(route.query))
@@ -1142,7 +1142,7 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_DELETE(self) -> None:
-        if urlsplit(self.path).path.startswith("/v1/"):
+        if urlsplit(self.path).path.startswith(("/v1/", "/v2/")):
             self.handle_video_api("DELETE")
             return
         prefix = "/api/jobs/"
@@ -1169,7 +1169,7 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             self.send_json(500, {"ok": False, "error": "未能停止 Tela 推理进程，请检查服务日志。"})
 
     def do_POST(self) -> None:
-        if urlsplit(self.path).path.startswith("/v1/"):
+        if urlsplit(self.path).path.startswith(("/v1/", "/v2/")):
             self.handle_video_api("POST")
             return
         try:
@@ -1347,7 +1347,7 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             BATCH_SLOTS.release()
 
     def submit_render(self, data: dict, video=None, fingerprint=None, source=None,
-                      owned_uploads=(), extension=None) -> tuple[int, dict]:
+                      owned_uploads=(), extension=None, h3_v2_metadata=None) -> tuple[int, dict]:
 
         job_id = data.pop("job_id", secrets.token_hex(16))
         if not isinstance(job_id, str) or not JOB_ID_PATTERN.fullmatch(job_id):
@@ -1494,6 +1494,8 @@ class TelaPageHandler(BaseHTTPRequestHandler):
                     request = {"mode": mode, "spark": spark, "vram_budget": vram_budget, "quality": quality,
                                "payload": request_payload, "source_id": source.job_id if source else None,
                                "owned_uploads": list(owned_uploads)}
+                    if h3_v2_metadata:
+                        request.update(h3_v2_metadata)
                     if inference_options:
                         request["inference_options"] = inference_options
                     if forced_audio and audio == "forced":

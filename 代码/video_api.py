@@ -1,4 +1,4 @@
-"""OpenAI Videos 兼容接口。推理由 Studio 的同一条队列负责。"""
+"""OpenAI Videos 与 MiniMax H3 V2 视频接口，共用 Studio 推理队列。"""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from video_jobs import FINISHED_JOB_STATES
 
 MODEL_BY_MODE = {"text": "minimax-h3-t2v", "image": "minimax-h3-i2v", "references": "minimax-h3-r2v"}
 MODEL_MODES = {model: mode for mode, model in MODEL_BY_MODE.items()}
+H3_V2_MODELS = {"MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"}
 DEFAULT_SIZE = "864x480"
 MIN_SECONDS, MAX_SECONDS, MAX_EXTENSION_SECONDS = 3, 15, 20
 MAX_FRAME_PIXELS = 1920 * 1088
@@ -43,12 +44,21 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a"}
 ASSET_SUFFIXES = IMAGE_SUFFIXES | VIDEO_SUFFIXES | AUDIO_SUFFIXES
+DATA_MEDIA_SUFFIXES = {
+    "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/bmp": ".bmp",
+    "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm",
+    "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/mpeg": ".mp3", "audio/mp3": ".mp3",
+    "audio/flac": ".flac", "audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a",
+}
 KEYFRAMES = {"input_reference": "first_frame", "last_frame": "last_frame"}
 INFERENCE_OPTIONS = {
     "inference", "checkpoint", "steps", "sampler", "cfg", "shift", "knots", "lora_strength",
     "vae_video_enc", "vae_video_dec", "crf", "pix_fmt",
 }
 RENDER_OPTIONS = {"audio", "seed", "spark", "vram_budget", "source_audio", "quality"} | INFERENCE_OPTIONS
+H3_EXTENSION_FIELDS = RENDER_OPTIONS | {"size"}
+H3_RESOLUTION_HEIGHTS = {"480P": 480, "768P": 768, "2K": 1080}
+H3_RATIOS = {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 
 
 def get_api_key():
@@ -108,6 +118,17 @@ def clip_size(size):
     if width * height > MAX_FRAME_PIXELS:
         raise VideoAPIError(400, f"尺寸按 32 对齐后须在 {MAX_FRAME_PIXELS:,} 像素以内。", param="size")
     return width, height
+
+
+def h3_resolution_size(resolution, ratio):
+    if resolution not in H3_RESOLUTION_HEIGHTS:
+        raise VideoAPIError(400, "resolution 须为 480P、768P 或 2K。", param="resolution")
+    if ratio not in H3_RATIOS:
+        raise VideoAPIError(400, "ratio 须为 21:9、16:9、4:3、1:1、3:4 或 9:16。", param="ratio")
+    width_ratio, height_ratio = (int(value) for value in ratio.split(":"))
+    height = H3_RESOLUTION_HEIGHTS[resolution]
+    width = round(height * width_ratio / height_ratio)
+    return f"{width}x{height}"
 
 
 def upload_id(value):
@@ -267,13 +288,13 @@ def download_reference(url):
                         return bytes(buffer)
                     buffer.extend(chunk)
                     if len(buffer) > MAX_REFERENCE:
-                        raise VideoAPIError(413, "参考图片超过 20 MiB。", param="input_reference")
+                        raise VideoAPIError(413, "参考素材超过 20 MiB。", param="input_reference")
                 break
             finally:
                 connection.close()
         except (OSError, ssl.SSLError, http.client.HTTPException, UnicodeError):
             break
-    raise VideoAPIError(400, "无法读取公网参考图片。", "invalid_image_url", "input_reference")
+    raise VideoAPIError(400, "无法读取公网参考素材。", "invalid_media_url", "input_reference")
 
 
 def image_suffix(content):
@@ -299,6 +320,15 @@ class VideoAPI:
         self.active_job = active_job
 
     def send_error(self, status, message, code, param=None):
+        if urlsplit(self.handler.path).path.startswith("/v2/"):
+            error_type = {401: "authorized_error", 429: "rate_limit_error"}.get(status, "bad_request_error")
+            if status >= 500:
+                error_type = "server_error"
+            self.handler.send_json(status, {"type": "error", "error": {
+                "type": error_type, "message": message, "http_code": str(status),
+                "code": code, "param": param,
+            }})
+            return
         error_type = {401: "authentication_error", 429: "rate_limit_error"}.get(status)
         if not error_type:
             error_type = "server_error" if status >= 500 else "invalid_request_error"
@@ -316,11 +346,21 @@ class VideoAPI:
         parsed = urlsplit(self.handler.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
         path = parsed.path
-        if path == "/v1/models" and method == "GET":
+        if path == "/v2/video_generation" and method == "POST":
+            self.create_h3_v2()
+        elif path == "/v2/video_generation":
+            raise VideoAPIError(405, "此路径只支持 POST。", "method_not_allowed")
+        elif path.startswith("/v2/query/video_generation/") and method == "GET":
+            self.query_h3_v2(path.removeprefix("/v2/query/video_generation/"))
+        elif path.startswith("/v2/query/video_generation/"):
+            raise VideoAPIError(405, "此路径只支持 GET。", "method_not_allowed")
+        elif path == "/v1/models" and method == "GET":
             self.handler.send_json(200, {"object": "list", "data": [
                 {"id": name, "object": "model", "created": 0, "owned_by": "tela-minimax-h3"}
                 for name in MODEL_MODES
             ]})
+        elif path == "/v1/files/upload" and method == "POST":
+            self.upload_asset(minimax=True)
         elif path == "/v1/files" and method == "POST":
             self.upload_asset()
         elif path == "/v1/videos":
@@ -360,6 +400,244 @@ class VideoAPI:
         if not job:
             raise VideoAPIError(404, "找不到该视频任务。", "video_not_found", "video_id")
         return job
+
+    def h3_v2_media_url(self, item, kind):
+        key = f"{kind}_url"
+        value = item.get(key)
+        if isinstance(value, dict) and set(value) == {"url"}:
+            value = value["url"]
+        if not isinstance(value, str) or not value:
+            raise VideoAPIError(400, f"{key} 须包含素材 URL。", param=key)
+        return value
+
+    def h3_v2_materialize(self, url, kind, owned_uploads):
+        suffixes = {"image": IMAGE_SUFFIXES, "video": VIDEO_SUFFIXES, "audio": AUDIO_SUFFIXES}[kind]
+        label = {"image": "参考图", "video": "参考视频", "audio": "参考音频"}[kind]
+        if url.startswith("mm_file://"):
+            file_id = upload_id(url.removeprefix("mm_file://"))
+            self.handler.resolve_upload(file_id, label, suffixes)
+            return file_id
+        if url.startswith("data:"):
+            header, separator, encoded = url.partition(",")
+            mime = header[5:].split(";", 1)[0].lower()
+            if not separator or not header.endswith(";base64") or not mime.startswith(kind + "/"):
+                raise VideoAPIError(400, f"{label} data URL 格式无效。", "invalid_media", f"{kind}_url")
+            suffix = DATA_MEDIA_SUFFIXES.get(mime)
+            if suffix is None:
+                raise VideoAPIError(400, f"{label} 格式不受支持。", "invalid_media", f"{kind}_url")
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except binascii.Error as error:
+                raise VideoAPIError(400, f"{label} Base64 格式无效。", "invalid_media", f"{kind}_url") from error
+        else:
+            if len(url) > 8192:
+                raise VideoAPIError(400, f"{label} URL 过长。", "invalid_media", f"{kind}_url")
+            content = download_reference(url)
+            suffix = Path(urlsplit(url).path).suffix.lower()
+        if not 0 < len(content) <= MAX_REFERENCE:
+            raise VideoAPIError(413, f"{label} 为空或超过 20 MiB。", "reference_too_large", f"{kind}_url")
+        if kind == "image":
+            suffix = image_suffix(content)
+        elif kind == "video":
+            suffix = video_suffix("reference" + suffix, content)
+        elif suffix not in suffixes:
+            raise VideoAPIError(400, "参考音频须为 WAV、MP3、FLAC、OGG 或 M4A。", "invalid_audio", f"{kind}_url")
+        file_id, path = self.store_upload(content, suffix, f"参考{kind}")
+        owned_uploads.append(str(path))
+        return file_id
+
+    def create_h3_v2(self):
+        if self.handler.headers.get_content_type() != "application/json":
+            raise VideoAPIError(415, "H3 V2 创建接口仅接受 application/json。", "unsupported_media_type")
+        data, files = self.body()
+        if files:
+            raise VideoAPIError(400, "H3 V2 素材请通过 mm_file:// 文件 ID 或素材 URL 引用。")
+        allowed = {
+            "model", "content", "resolution", "duration", "ratio", "generate_audio",
+            "aigc_watermark", "response_format", "callback_url", "extensions", "extra",
+        }
+        unknown = data.keys() - allowed
+        if unknown:
+            field = min(unknown)
+            raise VideoAPIError(400, f"不支持字段 {field}。", param=field)
+        model = data.get("model")
+        if not isinstance(model, str) or model not in H3_V2_MODELS and model not in MODEL_MODES:
+            raise VideoAPIError(400, "model 须为 MiniMax H3 系列模型。", param="model")
+        content = data.get("content")
+        if not isinstance(content, list):
+            raise VideoAPIError(400, "content 须为多模态输入数组。", param="content")
+        text_items = [item.get("text") for item in content
+                      if isinstance(item, dict) and item.get("type") == "text"]
+        if len(text_items) != 1 or not isinstance(text_items[0], str) or not text_items[0].strip():
+            raise VideoAPIError(400, "content 须包含一个非空 text 项。", param="content")
+        prompt = text_items[0]
+        frame_items, reference_items = [], []
+        for item in content:
+            if not isinstance(item, dict) or item.get("type") == "text":
+                continue
+            kind = {"image_url": "image", "video_url": "video", "audio_url": "audio"}.get(item.get("type"))
+            if kind is None:
+                raise VideoAPIError(400, "content 含有不支持的素材类型。", param="content")
+            role = item.get("role")
+            if kind == "image" and role is None:
+                role = "first_frame" if sum(value.get("type") == "image_url" for value in content if isinstance(value, dict)) == 1 else None
+            if role in ("first_frame", "last_frame") and kind == "image":
+                frame_items.append((role, item))
+            elif role == "reference_image" and kind == "image":
+                reference_items.append((kind, item))
+            elif role == "reference_video" and kind == "video":
+                reference_items.append((kind, item))
+            elif role == "reference_audio" and kind == "audio":
+                reference_items.append((kind, item))
+            else:
+                raise VideoAPIError(400, f"素材 role 与类型不匹配：{role or '未设置'}。", param="content")
+        if frame_items and reference_items:
+            raise VideoAPIError(400, "首尾帧与多模态参考素材不能混用。", param="content")
+        if len(frame_items) > 2 or len({role for role, _ in frame_items}) != len(frame_items):
+            raise VideoAPIError(400, "首帧和尾帧各最多一张。", param="content")
+        mode = "references" if reference_items else "image" if frame_items else "text"
+        if model in MODEL_MODES and MODEL_MODES[model] != mode:
+            raise VideoAPIError(400, "所选模型与 content 素材组合不匹配。", param="content")
+        if mode == "references" and not any(kind in ("image", "video") for kind, _ in reference_items):
+            raise VideoAPIError(400, "多参考生成至少需要一张图片或一段视频。", param="content")
+        resolution = data.get("resolution")
+        ratio = data.get("ratio", "adaptive")
+        if not isinstance(resolution, str) or resolution not in H3_RESOLUTION_HEIGHTS:
+            raise VideoAPIError(400, "resolution 须为 480P、768P 或 2K。", param="resolution")
+        if not isinstance(ratio, str) or ratio != "adaptive" and ratio not in H3_RATIOS:
+            raise VideoAPIError(400, "ratio 须为 adaptive 或受支持的宽高比。", param="ratio")
+        extensions = data.get("extensions", {})
+        if not isinstance(extensions, dict):
+            raise VideoAPIError(400, "extensions 须为对象。", param="extensions")
+        unknown_extensions = extensions.keys() - H3_EXTENSION_FIELDS
+        if unknown_extensions:
+            field = min(unknown_extensions)
+            raise VideoAPIError(400, f"不支持 H3 Studio 扩展字段 {field}。", param=f"extensions.{field}")
+        if model in H3_V2_MODELS and "size" not in extensions:
+            video_count = sum(kind == "video" for kind, _ in reference_items)
+            audio_count = sum(kind == "audio" for kind, _ in reference_items)
+            if video_count > 3 or audio_count > 3:
+                raise VideoAPIError(400, "MiniMax H3 V2 原生接口最多支持 3 段参考视频和 3 条参考音频。", param="content")
+        generate_audio = data.get("generate_audio", True)
+        if not isinstance(generate_audio, bool):
+            raise VideoAPIError(400, "generate_audio 须为布尔值。", param="generate_audio")
+        if type(data.get("aigc_watermark", False)) is not bool:
+            raise VideoAPIError(400, "aigc_watermark 须为布尔值。", param="aigc_watermark")
+        if data.get("response_format", "task") not in ("task", "flat"):
+            raise VideoAPIError(400, "response_format 须为 task 或 flat。", param="response_format")
+        if data.get("callback_url"):
+            raise VideoAPIError(400, "Studio 暂不支持 callback_url。", "unsupported_operation", "callback_url")
+        if data.get("extra") not in (None, {}):
+            raise VideoAPIError(400, "Studio 暂不支持 MiniMax extra 参数。", "unsupported_operation", "extra")
+        source_audio = extensions.get("source_audio")
+        if "source_audio" in extensions and (
+            not isinstance(source_audio, str) or not source_audio.startswith("mm_file://")
+        ):
+            raise VideoAPIError(400, "extensions.source_audio 须为 mm_file:// 文件引用。", param="extensions.source_audio")
+        if ratio == "adaptive":
+            ratio_for_size = "16:9"
+        else:
+            ratio_for_size = ratio
+        size = extensions.get("size") or h3_resolution_size(resolution, ratio_for_size)
+        clip_size(size)
+        duration = data.get("duration")
+        if type(duration) is not int:
+            raise VideoAPIError(400, "duration 为必填整数。", param="duration")
+        if model in H3_V2_MODELS and "size" not in extensions:
+            minimum_duration = 5 if model == "MiniMax-H3-Max" else 4
+            if not minimum_duration <= duration <= MAX_SECONDS:
+                raise VideoAPIError(400, f"{model} 时长须为 {minimum_duration}–{MAX_SECONDS} 秒整数。", param="duration")
+            if (model == "MiniMax-H3" and resolution == "480P") or (model != "MiniMax-H3" and resolution == "2K"):
+                supported = "768P 或 2K" if model == "MiniMax-H3" else "480P 或 768P"
+                raise VideoAPIError(400, f"{model} 支持的分辨率为 {supported}。", param="resolution")
+        audio_mode = extensions.get("audio", "generate" if generate_audio else "none")
+        if audio_mode not in ("generate", "forced", "none"):
+            raise VideoAPIError(400, "extensions.audio 须为 generate、forced 或 none。", param="extensions.audio")
+        internal = {
+            "model": MODEL_BY_MODE[mode],
+            "prompt": prompt,
+            "size": size,
+            "seconds": duration,
+            "audio": audio_mode,
+            "h3_model": model,
+            "h3_resolution": resolution,
+            "h3_ratio": ratio,
+            "h3_response_format": data.get("response_format", "task"),
+        }
+        for field, value in extensions.items():
+            if field in RENDER_OPTIONS:
+                internal[field] = value
+        internal["audio"] = audio_mode
+        if audio_mode == "none":
+            internal["audio"] = "none"
+        elif audio_mode == "generate" and not generate_audio:
+            internal["audio"] = "none"
+        owned_uploads = []
+        first_audio = None
+        if mode == "image":
+            for role, item in frame_items:
+                url = self.h3_v2_media_url(item, "image")
+                reference = {"file_id": upload_id(url.removeprefix("mm_file://"))} if url.startswith("mm_file://") else {"image_url": url}
+                internal["input_reference" if role == "first_frame" else "last_frame"] = reference
+        elif mode == "references":
+            references = []
+            try:
+                for kind, item in reference_items:
+                    url = self.h3_v2_media_url(item, kind)
+                    file_id = self.h3_v2_materialize(url, kind, owned_uploads)
+                    references.append(file_id)
+                    if kind == "audio" and first_audio is None:
+                        first_audio = file_id
+            except Exception:
+                for path in owned_uploads:
+                    Path(path).unlink(missing_ok=True)
+                raise
+            internal["references"] = references
+        if source_audio is not None:
+            internal["source_audio"] = upload_id(source_audio.removeprefix("mm_file://"))
+        if audio_mode == "forced" and first_audio:
+            internal["source_audio"] = first_audio
+        try:
+            self.create(data_override=internal, owned_uploads=owned_uploads, h3_v2=True)
+        except Exception:
+            for path in owned_uploads:
+                Path(path).unlink(missing_ok=True)
+            raise
+
+    def query_h3_v2(self, task_id):
+        match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", task_id)
+        job = self.jobs.get(match[1], api=True) if match else None
+        if not job or not job.video:
+            raise VideoAPIError(404, "找不到该视频任务。", "video_not_found", "task_id")
+        status = {
+            "queued": "queued", "loading": "running", "generating": "running", "cancelling": "running",
+            "completed": "succeeded", "failed": "failed", "cancelled": "cancelled",
+        }[job.state]
+        seconds = int(float(job.video["seconds"]))
+        task = {
+            "id": job.job_id,
+            "model": job.request.get("h3_model", "MiniMax-H3"),
+            "status": status,
+            "created_at": job.video["created_at"],
+            "updated_at": int(job.completed_at or job.started_at or job.video["created_at"]),
+            "resolution": job.request.get("h3_resolution", "768P"),
+            "duration": seconds,
+            "ratio": job.request.get("h3_ratio", "adaptive"),
+            "task_type": "generation",
+            "modality": "video",
+        }
+        if status == "succeeded":
+            task["content"] = {"url": f"/v1/videos/video_{job.job_id}/content"}
+            task["usage"] = {"total_seconds": seconds, "input_seconds": 0, "output_seconds": seconds}
+        elif status in ("failed", "cancelled"):
+            task["error"] = {
+                "code": job.error_code or "generation_failed",
+                "message": job.error or ("视频生成任务已取消。" if status == "cancelled" else "视频生成失败。"),
+            }
+        if job.request.get("h3_response_format", "task") == "flat":
+            self.handler.send_json(200, task)
+        else:
+            self.handler.send_json(200, {"task": task})
 
     def list_videos(self, query):
         limit = int(query.get("limit", ["20"])[0])
@@ -488,13 +766,15 @@ class VideoAPI:
             raise
         return file_id, path
 
-    def upload_asset(self):
+    def upload_asset(self, *, minimax=False):
         if not INGEST_SLOTS.acquire(blocking=False):
             raise VideoAPIError(429, "同时上传的请求较多，请重试。", "ingest_busy")
         try:
             data, files = self.body()
-            if set(data) != {"purpose"} or data["purpose"] not in ("vision", "user_data") or set(files) != {"file"}:
-                raise VideoAPIError(400, "请上传 file 素材，并设置 purpose 为 vision 或 user_data。")
+            accepted_purposes = ("video_generation_input",) if minimax else ("vision", "user_data", "video_generation")
+            if set(data) != {"purpose"} or data["purpose"] not in accepted_purposes or set(files) != {"file"}:
+                purpose = "video_generation_input" if minimax else "vision、user_data 或 video_generation"
+                raise VideoAPIError(400, f"请上传 file 素材，并设置 purpose 为 {purpose}。")
             filename, content = files["file"]
             suffix = Path(filename).suffix.lower()
             if suffix in IMAGE_SUFFIXES:
@@ -504,19 +784,26 @@ class VideoAPI:
             elif suffix not in AUDIO_SUFFIXES:
                 raise VideoAPIError(400, "请上传 Studio 支持的图片、视频或音频。", param="file")
             file_id, _ = self.store_upload(content, suffix, filename)
-            self.handler.send_json(200, {"id": f"file-{file_id}", "object": "file", "bytes": len(content),
-                                         "created_at": int(time.time()), "filename": Path(filename).name,
-                                         "purpose": data["purpose"], "status": "processed"})
+            if minimax:
+                self.handler.send_json(200, {"file": {
+                    "file_id": f"file-{file_id}", "bytes": len(content), "created_at": int(time.time()),
+                    "filename": Path(filename).name, "purpose": data["purpose"],
+                }, "base_resp": {"status_code": 0, "status_msg": "success"}})
+            else:
+                self.handler.send_json(200, {"id": f"file-{file_id}", "object": "file", "bytes": len(content),
+                                             "created_at": int(time.time()), "filename": Path(filename).name,
+                                             "purpose": data["purpose"], "status": "processed"})
         finally:
             INGEST_SLOTS.release()
 
-    def create(self, *, source_id=None, edit=False, extend=False):
+    def create(self, *, source_id=None, edit=False, extend=False, data_override=None,
+               owned_uploads=(), h3_v2=False):
         if not INGEST_SLOTS.acquire(blocking=False):
             raise VideoAPIError(429, "同时上传的请求较多，请重试。", "ingest_busy")
-        uploads = []
+        uploads = list(owned_uploads)
         accepted = ()
         try:
-            data, files = self.body()
+            data, files = (data_override, {}) if data_override is not None else self.body()
             for field in KEYFRAMES:
                 if data.get(field) is None:
                     data.pop(field, None)
@@ -545,6 +832,8 @@ class VideoAPI:
                 mode = "image" if extend else "references"
             else:
                 allowed = {"prompt", "model", "size", "seconds", "references", *KEYFRAMES, *RENDER_OPTIONS}
+                if h3_v2:
+                    allowed.update({"h3_model", "h3_resolution", "h3_ratio", "h3_response_format"})
                 unknown = (data.keys() - allowed) | (files.keys() - KEYFRAMES.keys())
                 if unknown:
                     field = min(unknown)
@@ -590,7 +879,8 @@ class VideoAPI:
                     else:
                         resource = None
                 if resource is not None:
-                    self.handler.send_json(200, resource)
+                    response = {"task_id": resource["id"].removeprefix("video_")} if h3_v2 else resource
+                    self.handler.send_json(200, response)
                     return
             if source_id is not None:
                 with self.lock:
@@ -640,7 +930,10 @@ class VideoAPI:
                         if upload is not None:
                             uploads.append(str(upload))
             status, response = self.handler.submit_render(request, video, fingerprint, source,
-                                                          owned_uploads=uploads, extension=extension)
+                                                          owned_uploads=uploads, extension=extension,
+                                                          h3_v2_metadata={field: data[field] for field in (
+                                                              "h3_model", "h3_resolution", "h3_ratio", "h3_response_format",
+                                                          ) if h3_v2})
             if status != 202:
                 code = "queue_full" if status == 429 else "submission_failed"
                 with self.lock:
@@ -651,7 +944,8 @@ class VideoAPI:
                 job = self.find(f"video_{job_id}")
                 accepted = job.owned_uploads
                 resource = video_resource(job)
-            self.handler.send_json(200, resource)
+            response = {"task_id": job.job_id} if h3_v2 else resource
+            self.handler.send_json(200, response)
         finally:
             INGEST_SLOTS.release()
             for upload in uploads:

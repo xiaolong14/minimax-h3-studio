@@ -22,6 +22,7 @@ export function guessCapability(name: string): ModelCapability {
  */
 export function defaultCallScriptId(name: string, capability: ModelCapability) {
     if (capability === "video" && Object.hasOwn(H3_VIDEO_MODES, name)) return H3_VIDEO_SCRIPT_ID;
+    if (capability === "video" && /^minimax[-_ ]?h3(?:[-_ ]|$)/i.test(name)) return H3_VIDEO_SCRIPT_ID;
     if (capability === "image" && /gemini|nano[-_ ]?banana/i.test(name)) return "gemini-image";
     if (capability === "image" && /grok.*image/i.test(name)) return "grok-image";
     if (capability === "video" && /grok.*video/i.test(name)) return "grok-video-generations";

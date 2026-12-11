@@ -14,6 +14,8 @@ Studio 网页初始选项及 API 未指定显存预算时都使用 `auto`，由 
 
 第三方接口采用 Sora `/v1/videos` 的路径、资源结构和四状态。模型 ID 使用 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v`，请求支持 H3 的自定义画幅和 3–15 秒单段时长。取消任务通过 `failed` 和 `error.code=cancelled` 表示，以便客户端复用现有轮询逻辑。共享 SQLite 队列和成片保存在实例运行目录，在 DSW 使用 `/tmp`。单 GPU 按 FIFO 串行执行。协议与部署选项见 [配套资产 README 的 API 接入](../README.md#接入-openai--sora-视频-api)。
 
+次元创作预置 H3 模型使用 MiniMax H3 V2 原生视频协议：创建 `/v2/video_generation`，查询 `/v2/query/video_generation/{task_id}`，素材通过 `/v1/files/upload` 和 `purpose=video_generation_input` 上传后以 `mm_file://` 引用。首尾帧与多参考素材使用原生 `content` 和 `role`。Tela 专属推理参数通过 `extensions` 交给本地 Studio 映射；OpenAI `/v1/videos` 通用接口仍供其他客户端使用。实现与依据见[内置视频协议说明](../代码/infinite-canvas/apps/docs/content/docs/development/builtin-call-scripts.mdx#视频协议)。
+
 Studio 与视频 API 共用推理方案和参数校验。默认 Pika FL2VA 使用官方六步噪声表；Ref2VA Pika 和 AnyFlow 在 `/render` 选用与主模型匹配的 Tela 官方 preset。preset 管理适配器、采样器、CFG、shift 和步数时，常驻 `serve` 不重复传这些参数；视频解码精度可独立覆盖。自定义采样参数才展开为 serve 配置。AnyFlow 使用官方 T2VA 与 Ref2VA preset：FL2VA 文生和首尾帧用 T2VA，Ref2VA 多参考用 Ref2VA。
 
 Studio 首次启动以用户指定的 `sky-defaultjshdakl23456` 初始化该仙宫云实例的 API Key，并按当前实例 ID 持久保存。用户可在 API 接入面板随机轮换，旧 Key 即刻失效，后续重启沿用新值。面板通过同源请求读取完整 Cookie 请求头，支持 HttpOnly Cookie，只在响应和当前页面内展示，不写入文件和日志。参考 `qwen3-tts-service` 的 `/api/credentials`。访问页面的人可查看和轮换实例 Key，因此面板需位于受控实例入口之后。见 [配套资产 README 的 API 接入](../README.md#在-studio-复制接入配置)。

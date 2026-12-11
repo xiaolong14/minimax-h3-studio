@@ -106,13 +106,13 @@ Chat Completions 音频需使用支持音频输出的模型。脚本请求 `moda
 | Wan | `/api/v1/services/aigc/{video-generation,image2video}/video-synthesis` | 一个脚本按模型选择文生、图生、首尾帧、音频驱动或多素材格式 |
 | Kling | `/v1/videos/text2video`、`/v1/videos/image2video` | 无图片时文生，有图片时图生；支持首帧与可选尾帧，分组密钥填写已签发的 JWT |
 | Vidu | `/ent/v2/text2video`、`img2video`、`start-end2video`、`reference2video` | 按图片数量和参考模式选择路径；使用 Token 鉴权 |
-| MiniMax | `/v1/video_generation` | 海螺 01 / 02 / 2.3；首尾帧能力取决于具体模型，不适用于 H3 v2 路径 |
-| MiniMax H3 Studio（OpenAI 兼容） | `/v1/videos`、`/v1/files` | Studio 的 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v`，按模型使用文生、首尾帧或多参考 |
+| MiniMax | `/v1/video_generation` | 海螺 01 / 02 / 2.3；首尾帧能力取决于具体模型 |
+| MiniMax H3 V2 | `/v2/video_generation`、`/v2/query/video_generation/{task_id}`、`/v1/files/upload` | 原生多模态 `content`；首尾帧使用 `first_frame` / `last_frame`，多参考使用 `reference_image` / `reference_video` / `reference_audio` |
 | Grok 生成 | `/v1/videos/generations` | 文生、图生、多图参考；首尾帧需 `grok-imagine-video-1.5`，音频文件参考需额外权限 |
 
-H3 Studio 脚本会自动匹配预置和新拉取的 H3 模型。首尾帧的第一张图片写入 `input_reference`，第二张写入 `last_frame`。多参考素材通过 `/files` 上传后，按添加顺序把文件 ID 传给 `references`。图片和视频分别用 `<Picture 1>`、`<Video 1>` 等标签引用，外部音频通过上传加入。选择沿用输入音轨时，优先使用第一条外部音频，也可沿用单段参考视频的原声。
+H3 V2 脚本会自动匹配预置和新拉取的 H3 模型。素材通过 `/v1/files/upload` 上传，`purpose` 为 `video_generation_input`，返回的 `file_id` 以 `mm_file://` 写入原生多模态 `content`。首尾帧分别使用 `first_frame` 和 `last_frame`；多参考按添加顺序使用 `reference_image`、`reference_video` 和 `reference_audio`。图片和视频分别用 `<Picture 1>`、`<Video 1>` 等标签引用，外部音频通过上传加入。选择沿用输入音轨时，优先使用第一条外部音频，也可沿用单段参考视频的原声。Tela Studio 的 LoRA、推理方案、采样和解码参数通过 `extensions` 传入，由本地服务映射到推理队列。
 
-H3 视频可选 3–15 秒。高级参数可以独立发送 `inference`（方案）、`checkpoint`（主模型）、`steps`（步数）、`sampler`（采样器）、`cfg`（提示词引导）、`shift`（音画调度偏移）、`knots`（自定义噪声表）、`lora_strength`（适配器强度）、`vae_video_enc` / `vae_video_dec`（视频 VAE 编码 / 解码）、`crf` / `pix_fmt`（MP4 压缩与像素格式），以及 `seed`、`spark`、`vram_budget` 和 `audio`。旧请求的 `quality` 仍接受 `default`、`high` 或 `anyflow`。协议回归入口为 `node --import tsx --test tests/call-scripts.test.ts`（工作目录 `packages/workbench`）。
+H3 Studio 扩展的视频时长为 3–15 秒。`extensions` 支持 `inference`（方案）、`checkpoint`（主模型）、`steps`（步数）、`sampler`（采样器）、`cfg`（提示词引导）、`shift`（音画调度偏移）、`knots`（自定义噪声表）、`lora_strength`（适配器强度）、`vae_video_enc` / `vae_video_dec`（视频 VAE 编码 / 解码）、`crf` / `pix_fmt`（MP4 压缩与像素格式），以及 `seed`、`spark`、`vram_budget`、`audio` 和自定义 `size`。标准 MiniMax H3 V2 模型使用官方时长范围 4–15 秒，H3-Max 为 5–15 秒。协议依据：[H3 V2 创建](https://platform.minimaxi.com/docs/api-reference/video-generation-v2-create)、[H3 V2 查询](https://platform.minimaxi.com/docs/api-reference/video-generation-v2-query)、[文件上传](https://platform.minimaxi.com/docs/api-reference/file-management-upload)。协议回归入口为 `node --import tsx --test tests/call-scripts.test.ts`（工作目录 `packages/workbench`）。
 
 Wan 只选择「Wan 协议视频」：`kf2v` 模型使用首尾帧字段，`s2v` 模型使用图片与音频字段；Wan 3.0、Wan 2.7 的 `i2v` / `r2v` 使用 `input.media`，其中 `r2v` 的图片按参考素材提交。Wan 2.7 `t2v` 使用分辨率与比例，其他文生型号沿用尺寸字段。脚本不替换所选模型。格式参考[万相 3.0](https://help.aliyun.com/zh/model-studio/wan3-video-generation-api-reference)、[Wan 2.7 图生](https://www.alibabacloud.com/help/en/model-studio/image-to-video-general-api-reference)、[文生](https://www.alibabacloud.com/help/en/model-studio/text-to-video-api-reference)和[首尾帧](https://help.aliyun.com/zh/model-studio/legacy-image-to-video-by-first-and-last-frame-api-reference)文档。
 
@@ -125,7 +125,7 @@ Kling 只选择「Kling 协议视频」，由是否连接图片决定创建路�
 - `Videos 扩展协议视频`：同为 `/v1/videos`，使用 `first_frame`、`image[]`、`video[]`、`audio[]` 等扩展文件字段，仅用于明确支持这些字段的服务。
 - 保留 Gemini 原生 Veo 和 Agnes 视频脚本；Agnes 的本地参考素材同样可通过对象存储转成公开链接。
 
-原生查询使用各自约定：Seedance 在创建路径后加 `/{id}`；Wan 使用 `/api/v1/tasks/{id}`；Kling 在对应创建路径后加 `/{id}`；Vidu 使用 `/ent/v2/tasks/{id}/creations`；Grok 使用 `/v1/videos/{id}`；MiniMax 先查询 `/v1/query/video_generation?task_id={id}`，成功后通过 `/v1/files/retrieve?file_id=...` 获取下载链接。
+原生查询使用各自约定：Seedance 在创建路径后加 `/{id}`；Wan 使用 `/api/v1/tasks/{id}`；Kling 在对应创建路径后加 `/{id}`；Vidu 使用 `/ent/v2/tasks/{id}/creations`；Grok 使用 `/v1/videos/{id}`；MiniMax H3 V2 使用 `/v2/query/video_generation/{task_id}`；海螺 01 / 02 / 2.3 查询 `/v1/query/video_generation?task_id={id}`，成功后通过 `/v1/files/retrieve?file_id=...` 获取下载链接。
 
 渠道填写服务根地址，例如方舟 `https://ark.cn-beijing.volces.com`、百炼 `https://dashscope.aliyuncs.com`；支持保留部署子目录。通用模型拉取默认走 `/v1/models`，服务没有该列表时，可在模型选择窗口手工填入模型 ID，并按服务支持的格式选择调用方式。
 

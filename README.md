@@ -42,7 +42,7 @@ MimaxH3-Studio/
 
 部署后以 **次元创作** 为主入口（7861），H3 Studio（7860）作为它的本地视频渠道。次元创作启动时自动预置「MiniMax H3 Studio（本地）」渠道，地址 `http://127.0.0.1:7860/v1`，包含 `minimax-h3-t2v`、`minimax-h3-i2v`、`minimax-h3-r2v` 三个模型；本地模式由服务端转发模型请求，保留回环地址即可。
 
-如果「设置 → 渠道」中 H3 模型仍显示「Videos 协议视频」，两张图会在次元创作的通用脚本中被拦截。使用 CLI 构建版时，在 `代码/infinite-canvas/` 下运行 `pnpm install --frozen-lockfile` 和 `pnpm build:cli`，再用同一工作区重启工作台并刷新页面。预置渠道中的三个模型应显示「MiniMax H3 Studio（OpenAI 兼容）」。手动添加的渠道可以在模型行点击当前调用方式，选择同名脚本。用 `minimax-h3-i2v` 按首帧、尾帧顺序添加两张图再提交。
+如果「设置 → 渠道」中 H3 模型仍显示「Videos 协议视频」，两张图会在次元创作的通用脚本中被拦截。使用 CLI 构建版时，在 `代码/infinite-canvas/` 下运行 `pnpm install --frozen-lockfile` 和 `pnpm build:cli`，再用同一工作区重启工作台并刷新页面。预置渠道中的三个模型应显示「MiniMax H3 V2 视频（Studio 扩展）」。旧渠道会在加载时从 OpenAI Videos 调用脚本迁移到 H3 V2。手动添加 MiniMax H3 模型时可在模型行选择同名脚本；直接调用 MiniMax 云端 API 时使用官方模型 ID（如 `MiniMax-H3`），本地 H3 Studio 的推理扩展则使用预置 `minimax-h3-*` 模型。用 `minimax-h3-i2v` 按首帧、尾帧顺序添加两张图再提交。
 
 Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TELA_DATA_ROOT`（默认 `/tmp/tela-h3-runtime`），由它设置 `TELA_BIN`、模型目录和 `PATH`，不要再直接启动 `server.py`。`H3_STUDIO_AUTOSTART=0` 可关闭自动启动，改为手动执行 `代码/start.sh`；`H3_STUDIO_BOOTSTRAP` 和 `H3_STUDIO_SERVER` 可覆盖脚本路径。
 

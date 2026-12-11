@@ -44,9 +44,9 @@ UI 只读验收可以使用静态 `index.html` 加无头浏览器，不需要加
 
 ## Tela 输入与停止
 
-次元创作的 H3 模型使用 Studio 的 OpenAI 兼容扩展。标准 Videos 只发单张 `input_reference`，通用 Videos 扩展的重复 `images`、`image[]` 等字段也会被 Studio 拒绝。H3 首尾帧需要分别提交 `input_reference` 和 `last_frame`，混合参考需要先上传至 `/files` 再按原顺序提交 `references`。本地模型执行器会比对服务端保存的脚本 ID，升级旧预置模型时需写回渠道配置。调用字段与回归入口见 [次元创作内置调用脚本](../代码/infinite-canvas/apps/docs/content/docs/development/builtin-call-scripts.mdx#视频协议)。
+MiniMax H3 V2 原生协议使用 `/v2/video_generation` 创建任务，通过 `/v2/query/video_generation/{task_id}` 查询；素材需经 `/v1/files/upload` 上传，`purpose=video_generation_input`，再以 `mm_file://{file_id}` 引用。首尾帧用 `first_frame` / `last_frame` role，多参考用 `reference_image` / `reference_video` / `reference_audio` role。Studio 的 LoRA、推理方案和解码等专属设置放进 `extensions`。本地模型执行器会比对服务端保存的脚本 ID，切换协议时必须迁移已保存的预置渠道脚本 ID。详见[次元创作内置视频协议说明](../代码/infinite-canvas/apps/docs/content/docs/development/builtin-call-scripts.mdx#视频协议)。
 
-预置渠道的三个 H3 模型均显示「Videos 协议视频」且提交两张图立即报素材组合不支持时，先检查运行中的 CLI 构建产物是否包含 `h3-studio-video`。更新包只含源码，旧 `dist` 不会执行渠道升级。更新步骤与渠道验收见 [配套资产 README 的环境部署](../README.md#环境部署)。
+预置渠道的三个 H3 模型均显示「Videos 协议视频」且提交两张图立即报素材组合不支持时，先检查运行中的 CLI 构建产物是否包含 `h3-studio-hailuo-v2-video`。更新包只含源码，旧 `dist` 不会执行渠道升级。更新步骤与渠道验收见 [配套资产 README 的环境部署](../README.md#环境部署)。
 
 Tela v0.5.1 的 HTTP 层接受多段引导视频，但只保留一个原始音频路径。Studio 用 RefMod 给额外的独立音频提供生成参考。配套资产 README 的[图生与多参考](../README.md#图生与多参考)记录了上限、提示词标签和上游出处。
 
