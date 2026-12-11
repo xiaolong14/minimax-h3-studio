@@ -68,6 +68,7 @@ $ExcludePatterns = @(
     '(^|/)coverage/',
     '(^|/)\.cache/',
     '(^|/)__pycache__/',
+    '(^|/)\.source/',
     '(^|/)\.venv/',
     '(^|/)venv/',
     '(^|/)public/sponsors/',
