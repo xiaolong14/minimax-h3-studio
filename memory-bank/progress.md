@@ -2,6 +2,8 @@
 
 ## Tela × MiniMax H3
 
+2026-12-11，项目以 MIT 许可证开源发布到 GitHub：https://github.com/xiaolong14/minimax-h3-studio ，默认分支 `main`，公开仓库。发布前隐去 memory-bank 中的实例 ID、SSH 端口和实例域名，`.gitignore` 排除 `._tela_inspect*` 与未入库的 Logo 设计稿；README 改为项目介绍并补充次元创作来源（basketikun/infinite-canvas，MIT）与第三方声明。
+
 2026-12-08，已将开源无限画布 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT，约 10.8k Star）浅克隆到 `代码/infinite-canvas/`，随后作为次元创作的二次开发副本并入主仓库跟踪（当前跟踪 910 个文件，不再保留独立 `.git` 历史）。本机 Node 22.23.2 + pnpm 12.6.0 下 `pnpm install --frozen-lockfile` 成功，`pnpm dev` 启动于 `http://127.0.0.1:17371`，数据目录为 `~/.infinite-canvas/workspace`。浏览器验证主页标题「无限画布 · 本地工作台」，侧栏、创作面板、画布入口和主题切换均正常渲染；控制台仅一条外部提示词源 502，不影响使用。首次启动曾报通用启动错误，原样重试后恢复正常。
 
 2026-12-08，先完成 API Key 任务与网页任务共用展示修复，再在 `MimaxH3-Studio` 内建立独立 Git 仓库。基线提交为 `e45eb43`，没有提交本地 608 MB Tela 安装包，`代码/resource/SHA256SUMS.txt` 保留在仓库。API/Studio 共用任务回归覆盖两类任务列表、默认网页任务过滤、API 输出白名单、参考素材顺序、原始文件名和 `API Key` 来源标记。
