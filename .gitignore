@@ -20,3 +20,8 @@
 
 # 上传服务器的轻量更新包，不进入仓库
 dist-update/
+
+# 本地分析产物与未入库的品牌设计稿
+._tela_inspect/
+._tela_inspect_full/
+素材/次元创作Logo/

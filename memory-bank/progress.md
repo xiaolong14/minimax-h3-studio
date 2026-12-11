@@ -2,7 +2,7 @@
 
 ## Tela × MiniMax H3
 
-2026-12-08，已将开源无限画布 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT，约 10.8k Star）浅克隆到 `代码/infinite-canvas/`，保留其独立 Git 历史（提交 `a848b46`），并在主仓库 `.gitignore` 中排除该目录。本机 Node 22.23.2 + pnpm 12.6.0 下 `pnpm install --frozen-lockfile` 成功，`pnpm dev` 启动于 `http://127.0.0.1:17371`，数据目录为 `~/.infinite-canvas/workspace`。浏览器验证主页标题「无限画布 · 本地工作台」，侧栏、创作面板、画布入口和主题切换均正常渲染；控制台仅一条外部提示词源 502，不影响使用。首次启动曾报通用启动错误，原样重试后恢复正常。
+2026-12-08，已将开源无限画布 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT，约 10.8k Star）浅克隆到 `代码/infinite-canvas/`，随后作为次元创作的二次开发副本并入主仓库跟踪（当前跟踪 910 个文件，不再保留独立 `.git` 历史）。本机 Node 22.23.2 + pnpm 12.6.0 下 `pnpm install --frozen-lockfile` 成功，`pnpm dev` 启动于 `http://127.0.0.1:17371`，数据目录为 `~/.infinite-canvas/workspace`。浏览器验证主页标题「无限画布 · 本地工作台」，侧栏、创作面板、画布入口和主题切换均正常渲染；控制台仅一条外部提示词源 502，不影响使用。首次启动曾报通用启动错误，原样重试后恢复正常。
 
 2026-12-08，先完成 API Key 任务与网页任务共用展示修复，再在 `MimaxH3-Studio` 内建立独立 Git 仓库。基线提交为 `e45eb43`，没有提交本地 608 MB Tela 安装包，`代码/resource/SHA256SUMS.txt` 保留在仓库。API/Studio 共用任务回归覆盖两类任务列表、默认网页任务过滤、API 输出白名单、参考素材顺序、原始文件名和 `API Key` 来源标记。
 
@@ -34,10 +34,10 @@ Sora 风格的 `/v1/videos` 提供 H3 文生、首尾帧图生、多参考三个
 
 Studio API Key 首次启动默认初始化为 `sky-defaultjshdakl23456`，实例 ID 从环境或 `/proc/1/environ` 读取并保存到运行目录中 0600 权限的密钥文件。API 接入面板自动读取当前网页请求携带的完整 Cookies，包括 HttpOnly，并允许随机轮换 Key。Playwright 验证 Cookie 读取、复制和面板关闭后清空；公网 `/v1/models` 使用 Bearer Key 且不带 Cookie 返回 HTTP 200。仙宫云 RTX 4090 实例已部署并通过公网页面检查。Tela v0.5.1 在 6GB 预算下生成 864×480、73 帧、3.042 秒 H.264/AAC 视频，推理约 31 秒，总耗时约 51 秒。
 
-2026-12-07，新仙宫云实例 `1g7205qcrfbig2ev`（SSH 端口 40667）已部署当前 Studio 和 Tela v0.5.1。实例缺少 v0.5.1 时，服务器直连 GitHub 出现 TLS EOF；改用本地 `代码/resource/tela-linux-x86_64 .tar.gz` 上传，远端 SHA-256 与官方值一致，平均 1.26 MiB/s。已删除旧 Tela v0.4.3 安装目录及压缩包，无旧版备份；模型权重保留在 `/root/tela-h3/runtime`。公网主页、`/api/health` 和 Bearer Key 鉴权的 `/v1/models` 均返回 HTTP 200，三个 H3 模型均列出，任务队列为空。实例卡片地址为 `https://1g7205qcrfbig2ev-7860.container.x-gpu.com`。本次没有重新执行 GPU 视频生成。
+2026-12-07，新仙宫云实例（实例 ID 与 SSH 端口已隐去）已部署当前 Studio 和 Tela v0.5.1。实例缺少 v0.5.1 时，服务器直连 GitHub 出现 TLS EOF；改用本地 `代码/resource/tela-linux-x86_64 .tar.gz` 上传，远端 SHA-256 与官方值一致，平均 1.26 MiB/s。已删除旧 Tela v0.4.3 安装目录及压缩包，无旧版备份；模型权重保留在 `/root/tela-h3/runtime`。公网主页、`/api/health` 和 Bearer Key 鉴权的 `/v1/models` 均返回 HTTP 200，三个 H3 模型均列出，任务队列为空。实例卡片地址为 `https://<实例ID>-7860.container.x-gpu.com`。本次没有重新执行 GPU 视频生成。
 2026-12-07，Studio 网页和 API 未指定显存预算的默认值从 6GB 改为 auto；页面初始选项、服务端回退值和 DSW 启动示例已同步。
 
-2026-12-07，新仙宫云实例 `7krr0cswa1m4lbvs`（SSH 端口 49825）完成部署复核：Studio 八个文件与本地最新版 SHA-256 全部一致，Tela 使用 v0.5.1（`sfumato tela 0.5.1`，安装包 SHA-256 `7bc1b9b8...`）。模型为镜像只读链接，保留在 `/root/tela-h3/runtime/models`。服务以独立会话重启，公网主页、`/api/health` 和 Bearer Key 的 `/v1/models` 均返回 HTTP 200，三个 H3 模型列出，任务队列为空。实例卡片地址为 `https://7krr0cswa1m4lbvs-7860.container.x-gpu.com`。本次未重新执行 GPU 视频生成。
+2026-12-07，新仙宫云实例（实例 ID 与 SSH 端口已隐去）完成部署复核：Studio 八个文件与本地最新版 SHA-256 全部一致，Tela 使用 v0.5.1（`sfumato tela 0.5.1`，安装包 SHA-256 `7bc1b9b8...`）。模型为镜像只读链接，保留在 `/root/tela-h3/runtime/models`。服务以独立会话重启，公网主页、`/api/health` 和 Bearer Key 的 `/v1/models` 均返回 HTTP 200，三个 H3 模型列出，任务队列为空。实例卡片地址为 `https://<实例ID>-7860.container.x-gpu.com`。本次未重新执行 GPU 视频生成。
 
 2026-12-08，Studio 前端改为完全采用 AURA（灵光）的对话式三栏结构：左创作记录、中对话创作、右画布；素材库与任务队列为右侧 offcanvas，设置弹窗含运行状态与 API 接入，保留浅深主题。Bootstrap 5.3.3 与 Bootstrap Icons 1.11.3 已复制到 `代码/vendor/`，`server.py` 增加只读 `/vendor/` 白名单路由。创作会话、草稿、收藏和消息保存在 localStorage；上传、提交、轮询、停止、作品搜索/筛选/排序/分页/批量 ZIP/详情/复用与参数回填全部走既有 HTTP 接口，函数级中文注释。浏览器验证 7860 页面：AURA 三栏布局、主题切换、三种模式的上传入口、高级面板、空提示词校验、任务面板与作品库 offcanvas 均正常，无控制台错误；`/api/upload` 和 Bearer Key 的 `/v1/models`、`/v1/videos` 均返回正常。本机未安装 Tela，未执行 GPU 生成。2026-12-08 追加修正：灵感卡改用 4 张本地实拍照片（`代码/vendor/images/idea-*.jpg`，来源 Unsplash），品牌标识恢复为五柱 logo；画幅、时长、质量、显存、声音及作品库筛选改为 Bootstrap 下拉菜单并统一向上展开；隐藏对话区滚动条，模式按钮不再换行，输入区改为两列栅格。浏览器验证图片加载、下拉选择与页面不滚动均通过。
 
@@ -51,7 +51,7 @@ Studio API Key 首次启动默认初始化为 `sky-defaultjshdakl23456`，实例
 
 2026-12-08，部署手册改为以次元创作为主入口：DSW 与仙宫云均保留双端口（次元创作 7861、H3 Studio 7860），补充 Node 22 / pnpm、上传、`pnpm build:cli`、启动参数、端口服务与入口地址；仙宫云开机脚本先后台启动次元创作再前台启动 Studio。两份文档和 README 新增 Tela 存储位置表：本地备用包 `代码/resource/tela-linux-x86_64 .tar.gz`，服务器缓存 `downloads/tela-linux-x86_64-v0.5.1.tar.gz`，解压到 `software/tela-v0.5.1/`，权重、venv、成片和日志位于同一运行根目录。部署内容尚未在云端实例实测。
 
-2026-12-08，仙宫云实例 `ewl47w76ugv5oj6x`（SSH 端口 34833）完成 Tela v0.5.8 与 AnyFlow 2.0 部署。Tela 使用 cu134 构建（`sfumato tela 0.5.8`，abi v5，SHA-256 `ab84b671...`），旧 v0.5.1 安装目录在升级验证后删除。Studio 九个文件、`doctor.sh` 与 `vendor/` 已同步，`infinite-canvas/` 源码部署在服务器并安装 Node 22.12.0 + pnpm 12.6.0，Linux 依赖 593 MB，`pnpm build:cli` 重新构建。新增 `/scripts/start.d/canvas-7861.sh` 开机自启：先等 7860 健康，再以 `INFINITE_CANVAS_HOST=0.0.0.0` 启动 7861；删除残留的 `comfyui.sh`。服务器原有 venv 缺 pip，安装 `python3-venv` 后重建。AnyFlow 两个四步适配器（各 2,781,163,424 字节）经 hf-mirror 下载，safetensors 头校验均 629 个张量、0 越界。网页质量下拉新增「AnyFlow 2.0 · 4 步」，后端按模式传 `preset=anyflow2-t2va` 或 `anyflow2-ref2va` 并传 `steps=4`。公网 7860 与 7861 均返回 200，Studio 健康 `idle`、队列为空；AnyFlow 四步实际出片尚未实测，用户中断了自动测试。
+2026-12-08，仙宫云实例（实例 ID 与 SSH 端口已隐去）完成 Tela v0.5.8 与 AnyFlow 2.0 部署。Tela 使用 cu134 构建（`sfumato tela 0.5.8`，abi v5，SHA-256 `ab84b671...`），旧 v0.5.1 安装目录在升级验证后删除。Studio 九个文件、`doctor.sh` 与 `vendor/` 已同步，`infinite-canvas/` 源码部署在服务器并安装 Node 22.12.0 + pnpm 12.6.0，Linux 依赖 593 MB，`pnpm build:cli` 重新构建。新增 `/scripts/start.d/canvas-7861.sh` 开机自启：先等 7860 健康，再以 `INFINITE_CANVAS_HOST=0.0.0.0` 启动 7861；删除残留的 `comfyui.sh`。服务器原有 venv 缺 pip，安装 `python3-venv` 后重建。AnyFlow 两个四步适配器（各 2,781,163,424 字节）经 hf-mirror 下载，safetensors 头校验均 629 个张量、0 越界。网页质量下拉新增「AnyFlow 2.0 · 4 步」，后端按模式传 `preset=anyflow2-t2va` 或 `anyflow2-ref2va` 并传 `steps=4`。公网 7860 与 7861 均返回 200，Studio 健康 `idle`、队列为空；AnyFlow 四步实际出片尚未实测，用户中断了自动测试。
 
 2026-12-08 晚，次元创作同步到最新提交 `859248e`（feat: 在次元创作接入 H3 混合素材和高级参数，30 个文件）。打包时 `tar --exclude "infinite-canvas/node_modules"` 不会排除嵌套目录，改用 `--exclude=*/node_modules --exclude=*/.git --exclude=*/dist` 后包体从 221.67 MiB 降到 6.77 MiB。服务器保留现有 Linux `node_modules`，解压覆盖后执行 `pnpm build:cli`（16.26 秒，dist/index.js 465K），重启 7861 后公网 200。
 

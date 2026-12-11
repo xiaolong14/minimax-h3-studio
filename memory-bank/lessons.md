@@ -50,6 +50,8 @@ MiniMax H3 V2 原生协议使用 `/v2/video_generation` 创建任务，通过 `/
 
 Tela v0.5.1 的 HTTP 层接受多段引导视频，但只保留一个原始音频路径。Studio 用 RefMod 给额外的独立音频提供生成参考。配套资产 README 的[图生与多参考](../README.md#图生与多参考)记录了上限、提示词标签和上游出处。
 
+2026-12-11 经第三方 HTTP 代理实测海螺原生协议首尾帧可用：上传两张 1920×1080 图，`model=minimax-h3-i2v`，content 里两张 `image_url` 分别标 `first_frame` / `last_frame`，4 秒 768P 任务排队约 75 秒、生成约 3 分钟。成片 `content.url` 是相对路径（`/v1/videos/video_<id>/content`），需拼接服务根地址下载；实测成片 1376×768、24fps、AAC 32kHz 双声道。注意：不传 `extensions.size` 时按 `resolution=768P` + `ratio=16:9` 推导宽度为 round(768×16/9)=1365，是奇数，被 `clip_size` 拒为「size 须为正偶数」，调用方需显式传 32 对齐的偶数尺寸（如 `extensions.size=1376x768`）绕过；本地已修 `h3_resolution_size`，宽度改为向上对齐 32 的倍数后再返回（768P+16:9 得 1376x768，本地逐比例验证通过），但尚未部署到云端实例，线上仍会遇到该错误。2K+21:9 本身超 2,088,960 像素上限，修复后仍被拒，属既有硬限制。
+
 停止正在执行的任务时，Tela v0.4.3 的普通退出信号会等待渲染结束。Studio 直接停止自己启动的 Tela 进程组，回收后清理该任务的未完成输出。后续任务按需加载模型。
 
 Tela v0.4.3 的 HTTP `/render` 在整段推理完成后才写出成片。生成期间可从 Studio 任务记录获得已耗时及目标时长，实际成片时长从输出视频读取。上游实现见 [serve.cpp](https://github.com/sfumato-ai/tela/blob/v0.4.3/native/apps/h3/serve.cpp#L244-L253)。

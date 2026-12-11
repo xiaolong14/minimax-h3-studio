@@ -1,6 +1,8 @@
-# Tela × MiniMax H3 部署说明
+# MiniMax H3 Studio
 
-支持文生视频、首尾帧图生视频和图像、视频、音频混合参考。Studio 默认使用冷石墨深色创作工作区，可切换浅色，包含顶部导航、工作区侧栏、输出监视器、任务状态、作品库和作品详情。使用 H3 INT8、Pika LoRA 和 Tela Spark 稀疏注意力。
+MiniMax H3 Studio 是运行在 [Tela](https://github.com/sfumato-ai/tela) 推理引擎上的视频生成工作台，支持文生视频、首尾帧图生视频和图像、视频、音频混合参考，自带 OpenAI / Sora 兼容的视频 API。配套的**次元创作**可视化画布基于 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT）二次开发，作为本地创作主入口，启动时自动拉起 Studio 并预置本地渠道。
+
+Studio 默认使用冷石墨深色创作工作区，可切换浅色，包含顶部导航、工作区侧栏、输出监视器、任务状态、作品库和作品详情。使用 H3 INT8、Pika LoRA 和 Tela Spark 稀疏注意力。
 
 默认生成 **横屏 480P（864×480）、约 3 秒（73 帧）、自动显存预算**。三种模式均可选横竖 480P、720P、原生 1080P 档、常用比例及自定义尺寸。点击生成时才加载模型。
 
@@ -37,7 +39,7 @@ MimaxH3-Studio/
 │   └── package-update.ps1    # 生成轻量代码更新包
 └── 素材/
     ├── 仙宫云/              # 镜像封面与图标
-    └── 次元创作Logo/        # 品牌标识与设计稿
+    └── UX设计稿/            # 界面设计稿
 ```
 
 ## 环境部署
@@ -165,7 +167,7 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 
 ### 启用接口
 
-Studio 首次启动时会自动初始化 API Key，默认值为 `sky-defaultjshdakl23456`。Key 保存在实例数据目录的 `.tela-video-api-key.json` 中，并设为仅 root 可读写。Studio 接口面板可随机生成新 Key。新 Key 会立即使旧 Key 失效，之后重启仍会沿用新值。仙宫云镜像部署到新实例时会检测 `XGC_INSTANCE_ID`，并重新初始化为默认 Key。
+Studio 首次启动时会自动初始化 API Key，默认值为 `sky-defaultjshdakl23456`。Key 保存在实例数据目录的 `.tela-video-api-key.json` 中，并设为仅 root 可读写。Studio 接口面板可随机生成新 Key。新 Key 会立即使旧 Key 失效，之后重启仍会沿用新值。仙宫云镜像部署到新实例时会检测 `XGC_INSTANCE_ID`，并重新初始化为默认 Key。该默认值仅用于本地回环服务，对外发布端口前请在「API 接入」面板轮换 Key，或通过 `TELA_VIDEO_API_KEY` 环境变量指定。
 
 调用 `/v1` 时发送 `Authorization: Bearer <密钥>`。对外接入时可由 HTTPS 网关发布 `/v1/`，Studio 页面及其原有 `/api/` 接口应留在原有的平台鉴权或私有入口后。
 
@@ -266,3 +268,13 @@ PY
 - 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用。CRF 和像素格式作为单次生成参数传递，不触发推理服务重启。多参考 Pika 与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA Pika 使用官方 LoRA 和固定噪声表。保存的作品可复用其推理、解码和成片设置。
 
 [Tela v0.5.8](https://github.com/sfumato-ai/tela/releases/tag/v0.5.8) · [Tela 使用文档](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md) · [AnyFlow 2.0 适配器](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) · [ModelScope H3 权重](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) · [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex)
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。
+
+## 第三方项目
+
+- `代码/infinite-canvas/`：次元创作，基于 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas) 二次开发，遵循上游 MIT 许可证，保留原作者版权声明与页面标识。
+- `代码/vendor/`：Bootstrap 5.3.3 与 Bootstrap Icons 1.11.3，遵循各自 MIT 许可证。
+- Tela 预编译包与 H3 模型权重不随本仓库分发，按部署文档从官方渠道下载。
