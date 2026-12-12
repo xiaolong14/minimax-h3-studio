@@ -107,3 +107,13 @@ H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，�
 公网探测 7860 要用 GET，不能用 HEAD。`server.py` 只实现 GET，HEAD 请求得到 `404`，容易被误判成部署失败；`/api/health` 返回 `ok:true` 且 `ready:true` 才是真正可用。7861 的 HEAD 正常，两个端口的探测方式不一致属预期。
 
 海螺原生协议上线后的自检顺序：先测无鉴权（应 HTTP 200 + `base_resp.status_code=1004`）、再测缺参（200 + 2013）、再提交真实任务，最后用返回的 `download_url` 走一遍签名下载（不带 Bearer，MP4 头 `ftypisom`），并确认篡改 `token` 返回 401。
+
+## 模型瘦身与平台只读层
+
+仙宫云实例的模型不在根分区，而是 `/.xgcos/.links/<UUID>` 下的只读挂载层（每个文件一个 zfs 或 ext4 dataset，`ro` 挂载），`runtime/models` 里只有软链。`du -sh /.xgcos/.links` 会显示双份（带 `.safetensors` 后缀与纯 UUID 各一份），真实体积要按单份算，别把 210G 当成模型总量。
+
+容器内 root 没有 `CAP_SYS_ADMIN`，`umount /.xgcos/.links/<UUID>` 会报 `must be superuser to unmount`，卸不掉平台层。删软链之后层仍在实例上，镜像体积是否下降只能保存新镜像后从控制台对比；已经保存的旧镜像体积固定，不会跟着改。
+
+`bootstrap.py` 的下载和缺失检测都只遍历 `MODEL_FILES`（8 个 convrot 版权重），ModelScope 清单里多出来的文件不会被下载，`models-manifest.json` 也只记录这 8 个。所以删除清单外的模型（例如 Singularity 版 ref2va）不会触发重新下载，preflight 也不会报错。
+
+判断一个模型能不能删，先看三处：`MODEL_FILES` 清单、`models-manifest.json`、`presets/*.txt` 的 `checkpoint=`。三处都不出现，才是真正闲置。
