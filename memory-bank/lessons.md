@@ -95,3 +95,15 @@ H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，�
 ## H3 批量下载交付
 
 同时提供一个可独立执行的批量下载代码块，一次提交全部八个模型权重，使用八路并行，复用 `bootstrap.py` 的文件清单和断点续传逻辑，并显示 MiB 进度和 MiB/s 速度。本地代码和文档更新不会自动同步 Notebook，服务器操作按当次授权执行。
+
+次元创作（7861）必须带环境变量启动：`INFINITE_CANVAS_HOST=0.0.0.0` 与 `INFINITE_CANVAS_ALLOWED_HOSTS='*'` 缺一不可。裸 `node apps/cli/dist/index.js serve --port 7861` 会退回默认白名单（只认 127.0.0.1）并只监听回环地址，公网访问得到 Express 的纯文本 `403 Forbidden`（`Etag: W/"9-..."`、`Server: nginx` 只是外层转发），看起来像平台网关拦截，实际是应用层 Host 校验。排查用 `tr '\0' '\n' < /proc/<pid>/environ | grep INFINITE_CANVAS` 和 `ss -ltnp | grep :7861`，正常应监听 `0.0.0.0:7861`。数据目录固定 `/root/tela-h3/runtime/canvas-workspace`（已有画布与素材），换成 `runtime/canvas` 会像作品全部丢失。
+
+更新仙宫云实例代码后必须重建次元创作前端：`脚本/package-update.ps1` 的排除规则包含 `dist/`，更新包只带源码，`apps/cli/dist` 会保留旧构建。表现是页面和「选择调用方式」协议列表停留在旧版本（例如新加的海螺协议看不到），而源码其实已经同步。判断用 `ls -l apps/cli/dist/index.js` 对比源码时间，或 `grep -c hailuo apps/cli/dist/index.js`。处理：`cd /root/tela-h3/studio/infinite-canvas && pnpm build:cli`（约 18 秒，需 Node 22 与已装依赖），完成后重启 7861。构建前先 `cp -a apps/cli/dist apps/cli/dist.bak-<日期>` 便于回滚。
+
+## 仙宫云重启与公网探测
+
+重启 H3 Studio 不能按"几秒内就绪"判断。`/scripts/start.d/tela-h3.sh` 会先 `exec 9>service.lock` 再 `flock install.lock`，旧进程被杀后锁与 Tela 自检需要时间，实测从 09:02:47 收到停止信号到新进程重新监听 7860 约 5 分 24 秒。重启后应轮询 `/api/health` 直到 `ok:true`，不要在 `sleep 10` 后就判定启动失败，否则会把正在启动的服务再拉一遍，两个 bootstrap 争抢同一个锁。
+
+公网探测 7860 要用 GET，不能用 HEAD。`server.py` 只实现 GET，HEAD 请求得到 `404`，容易被误判成部署失败；`/api/health` 返回 `ok:true` 且 `ready:true` 才是真正可用。7861 的 HEAD 正常，两个端口的探测方式不一致属预期。
+
+海螺原生协议上线后的自检顺序：先测无鉴权（应 HTTP 200 + `base_resp.status_code=1004`）、再测缺参（200 + 2013）、再提交真实任务，最后用返回的 `download_url` 走一遍签名下载（不带 Bearer，MP4 头 `ftypisom`），并确认篡改 `token` 返回 401。

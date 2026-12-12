@@ -59,6 +59,17 @@ RENDER_OPTIONS = {"audio", "seed", "spark", "vram_budget", "source_audio", "qual
 H3_EXTENSION_FIELDS = RENDER_OPTIONS | {"size"}
 H3_RESOLUTION_HEIGHTS = {"480P": 480, "768P": 768, "2K": 1080}
 H3_RATIOS = {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
+# 海螺原生协议：官方状态名、分辨率档位、错误码与本地 H3 都不同名，这里做一层映射。
+HAILUO_NATIVE_PATHS = {"/v1/video_generation", "/v1/query/video_generation", "/v1/files/retrieve"}
+HAILUO_NATIVE_STATUS = {
+    "queued": "Queueing", "loading": "Processing", "generating": "Processing",
+    "cancelling": "Processing", "completed": "Success", "failed": "Fail", "cancelled": "Fail",
+}
+HAILUO_NATIVE_RESOLUTIONS = {"512P": "480P", "768P": "768P", "1080P": "2K"}
+HAILUO_NATIVE_ERROR_CODES = {
+    400: 2013, 401: 1004, 403: 1004, 404: 2013, 409: 2013,
+    413: 2013, 415: 2013, 429: 1002, 500: 1000, 503: 1000,
+}
 
 
 def get_api_key():
@@ -321,6 +332,11 @@ class VideoAPI:
         self.active_job = active_job
 
     def send_error(self, status, message, code, param=None):
+        if urlsplit(self.handler.path).path in HAILUO_NATIVE_PATHS:
+            # 海螺原生协议把业务错误放进 base_resp，HTTP 固定 200，客户端按 status_code 判断。
+            status_code = HAILUO_NATIVE_ERROR_CODES.get(status, 1000)
+            self.handler.send_json(200, {"base_resp": {"status_code": status_code, "status_msg": message}})
+            return
         if urlsplit(self.handler.path).path.startswith("/v2/"):
             error_type = {401: "authorized_error", 429: "rate_limit_error"}.get(status, "bad_request_error")
             if status >= 500:
@@ -338,15 +354,19 @@ class VideoAPI:
         }})
 
     def dispatch(self, method):
+        parsed = urlsplit(self.handler.path)
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        path = parsed.path
+        # 海螺客户端拿到的下载链接不会带请求头，这条路径改用签名校验，其余 /v1 路径仍走 Bearer。
+        if path == "/v1/files/content" and method in ("GET", "HEAD"):
+            self.native_file_content(query, method)
+            return
         api_key = get_api_key()
         if not api_key:
             raise VideoAPIError(503, "实例 API Key 尚未初始化。", "api_not_configured")
         auth = self.handler.headers.get("Authorization", "").split()
         if len(auth) != 2 or auth[0].lower() != "bearer" or not hmac.compare_digest(auth[1].encode(), api_key.encode()):
             raise VideoAPIError(401, "需要有效的 Bearer API Key。", "invalid_api_key")
-        parsed = urlsplit(self.handler.path)
-        query = parse_qs(parsed.query, keep_blank_values=True)
-        path = parsed.path
         if path == "/v2/video_generation" and method == "POST":
             self.create_h3_v2()
         elif path == "/v2/video_generation":
@@ -354,6 +374,18 @@ class VideoAPI:
         elif path.startswith("/v2/query/video_generation/") and method == "GET":
             self.query_h3_v2(path.removeprefix("/v2/query/video_generation/"))
         elif path.startswith("/v2/query/video_generation/"):
+            raise VideoAPIError(405, "此路径只支持 GET。", "method_not_allowed")
+        elif path == "/v1/video_generation" and method == "POST":
+            self.create_native()
+        elif path == "/v1/video_generation":
+            raise VideoAPIError(405, "此路径只支持 POST。", "method_not_allowed")
+        elif path == "/v1/query/video_generation" and method == "GET":
+            self.query_native(query)
+        elif path == "/v1/query/video_generation":
+            raise VideoAPIError(405, "此路径只支持 GET。", "method_not_allowed")
+        elif path == "/v1/files/retrieve" and method == "GET":
+            self.retrieve_native(query)
+        elif path == "/v1/files/retrieve":
             raise VideoAPIError(405, "此路径只支持 GET。", "method_not_allowed")
         elif path == "/v1/models" and method == "GET":
             self.handler.send_json(200, {"object": "list", "data": [
@@ -640,6 +672,166 @@ class VideoAPI:
         else:
             self.handler.send_json(200, {"task": task})
 
+    def native_media_ref(self, value, field):
+        """把海螺原生图片字段转成本地首尾帧引用，支持文件 ID、公网 URL 与 Base64。"""
+        if isinstance(value, dict):
+            value = value.get("file_id") or value.get("image_file_id") or value.get("image") or value.get("url")
+        if isinstance(value, list):
+            value = value[0] if value else None
+        if not isinstance(value, str) or not value:
+            raise VideoAPIError(400, "素材须提供文件 ID 或图片地址。", param=field)
+        if value.startswith(("http://", "https://", "data:")):
+            return {"image_url": value}
+        return {"file_id": value if value.startswith("file-") else f"file-{value}"}
+
+    def native_reference_ids(self, subjects, owned_uploads):
+        """把海螺 subject_reference 里的角色参考图转成本地多参考文件 ID。"""
+        if subjects is None:
+            return []
+        if not isinstance(subjects, list):
+            raise VideoAPIError(400, "subject_reference 须为数组。", param="subject_reference")
+        ids = []
+        for item in subjects:
+            if not isinstance(item, dict):
+                raise VideoAPIError(400, "subject_reference 每项须为对象。", param="subject_reference")
+            if item.get("type") not in (None, "character"):
+                raise VideoAPIError(400, "subject_reference.type 仅支持 character。", param="subject_reference")
+            value = item.get("image_file_id") or item.get("image") or item.get("file_id")
+            if isinstance(value, list):
+                value = value[0] if value else None
+            if not isinstance(value, str) or not value:
+                raise VideoAPIError(400, "subject_reference 须提供 image_file_id 或 image。",
+                                    param="subject_reference")
+            if value.startswith(("http://", "https://", "data:", "mm_file://")):
+                ids.append(self.h3_v2_materialize(value, "image", owned_uploads))
+            else:
+                ids.append(upload_id(value))
+        return ids
+
+    def create_native(self):
+        """海螺原生视频生成：接收官方字段，转成本地 H3 任务并返回 task_id。"""
+        if self.handler.headers.get_content_type() != "application/json":
+            raise VideoAPIError(415, "海螺接口仅接受 application/json。", "unsupported_media_type")
+        data, files = self.body()
+        if files:
+            raise VideoAPIError(400, "海螺接口请用 JSON 传图片地址或文件 ID。")
+        allowed = {
+            "model", "prompt", "prompt_optimizer", "first_frame_image", "last_frame_image",
+            "subject_reference", "duration", "resolution", "callback_url", "aigc_watermark",
+            "watermark_info", "fast_pretreatment",
+        }
+        unknown = data.keys() - allowed
+        if unknown:
+            field = min(unknown)
+            raise VideoAPIError(400, f"不支持字段 {field}。", param=field)
+        prompt = data.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise VideoAPIError(400, "prompt 为必填项。", param="prompt")
+        if data.get("callback_url"):
+            raise VideoAPIError(400, "Studio 暂不支持 callback_url。", "unsupported_operation", "callback_url")
+        first = data.get("first_frame_image")
+        last = data.get("last_frame_image")
+        owned_uploads = []
+        internal = {
+            "prompt": prompt, "audio": "generate", "h3_ratio": "adaptive",
+            "h3_response_format": "task", "h3_model": "MiniMax-H3",
+        }
+        if data.get("model") in H3_V2_MODELS:
+            internal["h3_model"] = data["model"]
+        try:
+            references = self.native_reference_ids(data.get("subject_reference"), owned_uploads)
+            if references and (first or last):
+                raise VideoAPIError(400, "首尾帧与角色参考图不能同时使用。", param="subject_reference")
+            if references:
+                internal["model"] = MODEL_BY_MODE["references"]
+                internal["references"] = references
+            elif first or last:
+                internal["model"] = MODEL_BY_MODE["image"]
+                if first is not None:
+                    internal["input_reference"] = self.native_media_ref(first, "first_frame_image")
+                if last is not None:
+                    internal["last_frame"] = self.native_media_ref(last, "last_frame_image")
+            else:
+                internal["model"] = MODEL_BY_MODE["text"]
+            resolution = data.get("resolution", "768P")
+            if resolution not in HAILUO_NATIVE_RESOLUTIONS:
+                raise VideoAPIError(400, "resolution 须为 512P、768P 或 1080P。", param="resolution")
+            internal["h3_resolution"] = HAILUO_NATIVE_RESOLUTIONS[resolution]
+            internal["size"] = h3_resolution_size(internal["h3_resolution"], "16:9")
+            duration = data.get("duration", 6)
+            if type(duration) is not int or not MIN_SECONDS <= duration <= MAX_SECONDS:
+                raise VideoAPIError(400, f"duration 须为 {MIN_SECONDS}–{MAX_SECONDS} 的整数秒。", param="duration")
+            internal["seconds"] = duration
+            self.create(data_override=internal, owned_uploads=owned_uploads, h3_v2=True, native=True)
+        except Exception:
+            for path in owned_uploads:
+                Path(path).unlink(missing_ok=True)
+            raise
+
+    def query_native(self, query):
+        """海螺原生任务查询：返回官方状态名，完成时带成片 file_id。"""
+        task_id = (query.get("task_id") or [""])[0]
+        match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", task_id)
+        job = self.jobs.get(match[1], api=True) if match else None
+        if not job:
+            self.handler.send_json(200, {"task_id": task_id, "status": "Fail", "base_resp": {
+                "status_code": 2013, "status_msg": "task not found"}})
+            return
+        status = HAILUO_NATIVE_STATUS.get(job.state, "Processing")
+        payload = {"task_id": job.job_id, "status": status,
+                   "base_resp": {"status_code": 0, "status_msg": "success"}}
+        if status == "Success":
+            payload["file_id"] = f"file-{job.job_id}"
+        elif status == "Fail":
+            payload["base_resp"] = {"status_code": 2013, "status_msg": job.error or "视频生成失败。"}
+        self.handler.send_json(200, payload)
+
+    def retrieve_native(self, query):
+        """海螺原生文件检索：返回成片信息和可直接下载的签名地址。"""
+        file_id = (query.get("file_id") or [""])[0]
+        job_id = file_id.removeprefix("file-")
+        match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", job_id)
+        job = self.jobs.get(match[1], api=True) if match else None
+        path = self.output_dir / f"video_{match[1]}.mp4" if match else None
+        if not job or job.state != "completed" or path is None or not path.is_file():
+            self.handler.send_json(200, {"file": {}, "base_resp": {
+                "status_code": 2013, "status_msg": "file not found"}})
+            return
+        self.handler.send_json(200, {"file": {
+            "file_id": f"file-{job.job_id}",
+            "bytes": path.stat().st_size,
+            "created_at": int(job.completed_at or job.video["created_at"]),
+            "filename": f"{job.job_id}.mp4",
+            "purpose": "video_generation",
+            "download_url": self.native_download_url(job.job_id),
+        }, "base_resp": {"status_code": 0, "status_msg": "success"}})
+
+    def native_download_url(self, job_id):
+        """生成带签名的成片下载地址，海螺客户端不带请求头也能直接下载。"""
+        key = get_api_key() or ""
+        token = hmac.new(key.encode(), job_id.encode(), hashlib.sha256).hexdigest()[:32]
+        base = os.environ.get("TELA_PUBLIC_BASE_URL", "").rstrip("/")
+        if not base:
+            host = self.handler.headers.get("X-Forwarded-Host") or self.handler.headers.get("Host", "")
+            scheme = self.handler.headers.get("X-Forwarded-Proto", "http").split(",")[0].strip() or "http"
+            base = f"{scheme}://{host}" if host else f"http://127.0.0.1:{self.handler.server.server_port}"
+        return f"{base}/v1/files/content?file_id=file-{job_id}&token={token}"
+
+    def native_file_content(self, query, method):
+        """校验下载签名并输出成片，供海螺客户端直接 GET download_url。"""
+        file_id = (query.get("file_id") or [""])[0]
+        token = (query.get("token") or [""])[0]
+        job_id = file_id.removeprefix("file-")
+        key = get_api_key() or ""
+        expected = hmac.new(key.encode(), job_id.encode(), hashlib.sha256).hexdigest()[:32]
+        if not key or not hmac.compare_digest(token.encode(), expected.encode()):
+            raise VideoAPIError(401, "下载签名无效。", "invalid_signature")
+        match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", job_id)
+        job = self.jobs.get(match[1], api=True) if match else None
+        if not job:
+            raise VideoAPIError(404, "视频已从临时磁盘清理。", "video_content_missing")
+        self.stream_video(self.completed_path(job), method)
+
     def list_videos(self, query):
         limit = int(query.get("limit", ["20"])[0])
         order = query.get("order", ["desc"])[0]
@@ -798,7 +990,7 @@ class VideoAPI:
             INGEST_SLOTS.release()
 
     def create(self, *, source_id=None, edit=False, extend=False, data_override=None,
-               owned_uploads=(), h3_v2=False):
+               owned_uploads=(), h3_v2=False, native=False):
         if not INGEST_SLOTS.acquire(blocking=False):
             raise VideoAPIError(429, "同时上传的请求较多，请重试。", "ingest_busy")
         uploads = list(owned_uploads)
@@ -880,8 +1072,12 @@ class VideoAPI:
                     else:
                         resource = None
                 if resource is not None:
-                    response = {"task_id": resource["id"].removeprefix("video_")} if h3_v2 else resource
-                    self.handler.send_json(200, response)
+                    if native:
+                        self.handler.send_json(200, {"task_id": resource["id"].removeprefix("video_"),
+                                                     "base_resp": {"status_code": 0, "status_msg": "success"}})
+                    else:
+                        response = {"task_id": resource["id"].removeprefix("video_")} if h3_v2 else resource
+                        self.handler.send_json(200, response)
                     return
             if source_id is not None:
                 with self.lock:
@@ -945,7 +1141,10 @@ class VideoAPI:
                 job = self.find(f"video_{job_id}")
                 accepted = job.owned_uploads
                 resource = video_resource(job)
-            response = {"task_id": job.job_id} if h3_v2 else resource
+            if native:
+                response = {"task_id": job.job_id, "base_resp": {"status_code": 0, "status_msg": "success"}}
+            else:
+                response = {"task_id": job.job_id} if h3_v2 else resource
             self.handler.send_json(200, response)
         finally:
             INGEST_SLOTS.release()
