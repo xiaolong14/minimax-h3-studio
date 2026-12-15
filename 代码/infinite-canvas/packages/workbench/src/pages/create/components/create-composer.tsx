@@ -24,13 +24,14 @@ const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
-export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
+export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, references, running, preparingReferences, config, updateConfig, onGenerate, onAddFiles, onRemoveReference, onPreviewReference, onOpenPrompts, onOpenAssets, openConfigDialog, onStop, inline = false }: {
     type: CreateMode;
     onTypeChange: (type: CreateMode) => void;
     prompt: string;
     onPromptChange: (prompt: string) => void;
     references: CreateReference[];
     running: boolean;
+    preparingReferences?: boolean;
     config: AiConfig;
     updateConfig: UpdateAiConfig;
     onGenerate: () => void;
@@ -48,7 +49,9 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const h3Mode = type === "video" ? getH3VideoMode(config, config.videoModel) : undefined;
-    const disabled = !prompt || running;
+    const stop = running ? onStop : undefined;
+    const busy = running || preparingReferences;
+    const actionLabel = stop ? "停止" : preparingReferences ? "正在添加参考素材" : "生成";
     const summary = type === "agent" ? "" : type === "image"
         ? `${imageSizeLabel(config.size).replace(/^(\d+)k/i, "$1K")} · ${Math.max(1, Math.min(10, Number(config.count) || 1))} 张`
         : type === "video"
@@ -169,9 +172,9 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         <ComposerTool label="提示词库" icon={<BookOpen className="size-4" />} onClick={onOpenPrompts} />
                         <ComposerTool label="我的资产" icon={<FolderPlus className="size-4" />} onClick={onOpenAssets} />
                     </TooltipProvider>
-                    <Button type="button" size="icon" className="ml-auto shrink-0 rounded-full" disabled={running ? !onStop : disabled} aria-busy={running} onClick={running && onStop ? onStop : onGenerate}>
-                        {running && onStop ? <Square className="size-4 fill-current" /> : running ? <LoaderCircle className="animate-spin" /> : <Send />}
-                        <span className="sr-only">{running && onStop ? "停止" : "生成"}</span>
+                    <Button type="button" size="icon" className="ml-auto shrink-0 rounded-full" disabled={!stop && (busy || !prompt.trim())} aria-busy={busy} title={actionLabel} onClick={stop ?? onGenerate}>
+                        {stop ? <Square className="size-4 fill-current" /> : busy ? <LoaderCircle className="animate-spin" /> : <Send />}
+                        <span className="sr-only">{actionLabel}</span>
                     </Button>
                 </div>
             </div>

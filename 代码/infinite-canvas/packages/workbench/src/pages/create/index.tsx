@@ -62,6 +62,7 @@ export default function CreatePage() {
     const runParam = searchParams.get("run");
     const appliedPrompt = useRef<string | null>(null);
     const [referenceFilesReady, setReferenceFilesReady] = useState(true);
+    const draftReferences = useRef({ controller: new AbortController(), pending: 0 });
     const [promptDialogOpen, setPromptDialogOpen] = useState(false);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [mediaPreview, setMediaPreview] = useState<CreateReference>();
@@ -72,7 +73,23 @@ export default function CreatePage() {
     const pageAbort = () => pageSignal.current.signal;
     const { references, setReferences, acceptReferences, addReferenceFiles, pasteReferenceImages, readReference } = useReferenceImages(undefined, { registerAssets: true });
     const { preview, open: openPreview } = useGroupedImagePreview();
-    useReferencePaste((files) => void addReferenceFiles(files, pageAbort()), () => void pasteReferenceImages(pageAbort()));
+
+    const prepareReferences = async <T,>(prepare: (signal: AbortSignal) => Promise<T>) => {
+        const draft = draftReferences.current;
+        const signal = AbortSignal.any([pageAbort(), draft.controller.signal]);
+        draft.pending++;
+        setReferenceFilesReady(false);
+        try {
+            return await prepare(signal);
+        } finally {
+            draft.pending--;
+            if (!signal.aborted && !draft.pending) setReferenceFilesReady(true);
+        }
+    };
+    useReferencePaste(
+        (files) => void prepareReferences((signal) => addReferenceFiles(files, signal)),
+        () => void prepareReferences(pasteReferenceImages),
+    );
 
     const upsert = useCallback((log: CreateLog) => setLogs((items) => [log, ...items.filter((item) => item.id !== log.id)]), []);
     const update = useCallback((id: string, updater: (log: CreateLog) => CreateLog) => setLogs((items) => items.map((item) => item.id === id ? updater(item) : item)), []);
@@ -91,7 +108,8 @@ export default function CreatePage() {
     const entries = useMemo(() => sessionLogs(logs, activeSessionId), [logs, activeSessionId]);
     const agentRunning = agent.runningSession === activeSessionId;
     const contextWindow = findGroupModel(effectiveConfig, effectiveConfig.textModel)?.model?.agentSettings?.contextWindow;
-    const running = Boolean(generation.runningSessions[activeSessionId]) || Boolean(agent.runningSession);
+    const isSendBlocked = (mode: CreateMode) => Boolean(agent.runningSession)
+        || (mode !== "video" && Boolean(generation.runningSessions[activeSessionId]));
 
     const applySessionMode = useCallback((id: string) => {
         if (agent.threads.some((thread) => thread.id === id)) setType("agent");
@@ -112,10 +130,7 @@ export default function CreatePage() {
         if (!pending) return;
         if (pending.type) setType(pending.type);
         if (!pending.files.length) return;
-        setReferenceFilesReady(false);
-        void addReferenceFiles(pending.files, pageAbort()).finally(() => {
-            if (!pageAbort().aborted) setReferenceFilesReady(true);
-        });
+        void prepareReferences((signal) => addReferenceFiles(pending.files, signal));
         // 首页带入的参考图只消费一次。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -263,14 +278,14 @@ export default function CreatePage() {
         void agent.continueGeneration(agentThread.id, note, { references: item.references ?? [] });
     };
 
-    // 发送成功后输入框整体清空；本次生成使用清空前的参考图。
-    const clearComposer = () => {
-        setPrompt("");
-        setReferences([]);
-    };
-
     const generate = () => {
-        if (!prompt || running) return;
+        const draft = draftReferences.current;
+        if (!prompt.trim() || draft.pending || isSendBlocked(type)) return;
+        const clearComposer = () => {
+            if (draft !== draftReferences.current) return;
+            setPrompt((current) => current === prompt ? "" : current);
+            setReferences((current) => current.filter((item) => !references.includes(item)));
+        };
         if (type === "agent") {
             touched.current = true;
             const text = prompt;
@@ -358,30 +373,33 @@ export default function CreatePage() {
     };
 
     const addReference = async (image: StoredOutputImage) => {
-        const accepted = await acceptReferences([{ id: nanoid(), name: "生成结果.png", type: image.mimeType || "image/png", dataUrl: image.dataUrl, storageKey: image.storageKey }], pageAbort(), "append");
+        const accepted = await prepareReferences((signal) => acceptReferences([{ id: nanoid(), name: "生成结果.png", type: image.mimeType || "image/png", dataUrl: image.dataUrl, storageKey: image.storageKey }], signal, "append"));
         if (accepted) toast.success("已加入参考图", workbenchMessageOptions.success);
     };
 
     const insertPickedAsset = async (payload: CanvasAssetInput) => {
         if (payload.kind === "text") setPrompt(payload.content);
-        else if (payload.kind === "image") await acceptReferences([{ id: nanoid(), name: payload.title, type: payload.mimeType, dataUrl: payload.url, storageKey: payload.storageKey }], pageAbort(), "append");
-        else if (acceptsMixedReferences) await acceptReferences([{ id: nanoid(), kind: payload.kind, name: payload.title, type: payload.mimeType, url: payload.url, storageKey: payload.storageKey }], pageAbort(), "append");
+        else if (payload.kind === "image") await prepareReferences((signal) => acceptReferences([{ id: nanoid(), name: payload.title, type: payload.mimeType, dataUrl: payload.url, storageKey: payload.storageKey }], signal, "append"));
+        else if (acceptsMixedReferences) await prepareReferences((signal) => acceptReferences([{ id: nanoid(), kind: payload.kind, name: payload.title, type: payload.mimeType, url: payload.url, storageKey: payload.storageKey }], signal, "append"));
         else toast.warning("请选择 H3 视频模型来使用音频或视频资产。", workbenchMessageOptions.warning);
     };
 
     const reuse = async (log: CreateLog) => {
         setType(log.kind);
         setPrompt(log.prompt);
-        await acceptReferences(log.references, pageAbort(), "replace");
+        await prepareReferences((signal) => acceptReferences(log.references, signal, "replace"));
     };
 
     const regenerate = async (log: CreateLog) => {
-        if (running) return;
+        if (isSendBlocked(log.kind)) return;
         touched.current = true;
+        if (log.kind === "video") {
+            await generation.generateVideo({ prompt: log.prompt, sessionId: activeSessionId, references: log.references, overrides: { ...log.config, videoSize: log.config.size } });
+            return;
+        }
         setType(log.kind);
         setPrompt(log.prompt);
         if (log.kind === "image") await generation.generateImage({ prompt: log.prompt, sessionId: activeSessionId, references: log.references });
-        else if (log.kind === "video") await generation.generateVideo({ prompt: log.prompt, sessionId: activeSessionId, references: log.references, overrides: { ...log.config, videoSize: log.config.size } });
         else await generation.generateAudio({ prompt: log.prompt, sessionId: activeSessionId, references: [] });
     };
 
@@ -389,6 +407,9 @@ export default function CreatePage() {
         touched.current = true;
         preview?.close();
         const id = createSessionId();
+        draftReferences.current.controller.abort();
+        draftReferences.current = { controller: new AbortController(), pending: 0 };
+        setReferenceFilesReady(true);
         setActiveSessionId(id);
         setPrompt("");
         setReferences([]);
@@ -453,11 +474,12 @@ export default function CreatePage() {
         prompt,
         onPromptChange: setPrompt,
         references: type === "video" ? references : references.filter(({ kind }) => !kind),
-        running,
+        running: isSendBlocked(type),
+        preparingReferences: !referenceFilesReady,
         config: generationConfig,
         updateConfig: updateCreateConfig,
         onGenerate: generate,
-        onAddFiles: (files: File[]) => void addReferenceFiles(files, pageAbort(), acceptsMixedReferences),
+        onAddFiles: (files: File[]) => void prepareReferences((signal) => addReferenceFiles(files, signal, acceptsMixedReferences)),
         onRemoveReference: (id: string) => setReferences((items) => items.filter((item) => item.id !== id)),
         onPreviewReference: (item: CreateReference, items: CreateReference[] = references) => {
             if (item.kind) { setMediaPreview(item); return; }
