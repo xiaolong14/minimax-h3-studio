@@ -153,7 +153,32 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 
 例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [Tela v0.5.8 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md)
 
-## 接入 OpenAI / Sora 视频 API
+## 视频 API 与协议
+
+Studio 当前有三套创建入口，路径、协议字段和素材限制不同，创建接口均使用 Bearer Key 鉴权。普通 OpenAI/Sora 客户端用第三套；次元创作预置渠道使用 H3 V2；海螺官方 SDK 或客户端按其协议选择 `/v1` 入口。
+
+| 协议 | 创建与查询 | 素材与主要限制 |
+|---|---|---|
+| **H3 V2 原生多模态** | `POST /v2/video_generation`；`GET /v2/query/video_generation/{task_id}` | `content` 用 `text` 加 `image_url`、`video_url`、`audio_url` 表达；首帧、尾帧用 `role=first_frame`、`last_frame`（各一张），多模态参考用 `reference_image`、`reference_video`、`reference_audio`。首尾帧与参考素材不能混用；参考图最多 9 张，参考视频和参考音频在不指定 `extensions.size` 时各最多 3 个。无 `role` 的图片不超过两张时按首帧、尾帧顺序补位，超过两张自动改为全部参考图。模型按官方档位校验：`MiniMax-H3` 支持 480P/768P/2K、4–15 秒；`MiniMax-H3-Highspeed`、`MiniMax-H3-Lite`、`MiniMax-H3-Max` 支持 480P/768P，其中 Max 最小时长 5 秒，Lite 的多参考必须显式指定 `ratio`。文生视频必须给具体 `ratio`，首尾帧的 `ratio` 恒为 `adaptive`。素材可先经 `POST /v1/files/upload` 上传，再用 `mm_file://<file_id>` 引用。Tela 参数放在 `extensions`。 |
+| **海螺原生 `/v1`** | `POST /v1/video_generation`；`GET /v1/query/video_generation?task_id=...`；`GET /v1/files/retrieve?file_id=...` | 九个官方模型按各自能力校验，不共用一套参数：`T2V-01`、`T2V-01-Director` 只作文生（720P、6 秒）；`I2V-01`、`I2V-01-Director`、`I2V-01-live` 只收首帧（720P、6 秒）；`S2V-01` 只收 `subject_reference` 主体参考；`MiniMax-Hailuo-2.3` 支持文生与首帧（768P/1080P、6 或 10 秒，无尾帧）；`MiniMax-Hailuo-2.3-Fast` 只支持首帧图生；`MiniMax-Hailuo-02` 是唯一支持首尾帧的模型，也是唯一支持 512P 的模型（首尾帧不能用 512P）。1080P 只支持 6 秒。查询成功时返回 `file_id` 与实际 `video_width`、`video_height`。业务错误通过 HTTP 200 响应中的 `base_resp.status_code` 返回。 |
+| **OpenAI / Sora** | `POST /v1/videos`，另有查询、取消、编辑、重混和续片接口 | 使用 `prompt`、`size`、`seconds`、`input_reference`、`last_frame`、`references` 等字段，详见下方说明。 |
+
+三套接口共用 Studio 的 SQLite 任务队列、素材目录和作品库。**网页的 9 图 / 16 视频 / 4 音频上限不能直接套用到所有原生协议**，以对应协议和实际请求校验为准。
+
+海螺两套协议都对多图做了兜底：图片超过首尾帧的两张时自动改走多参考（全能参考）生成。选择只支持首帧的模型却传尾帧、或给只支持首尾帧的模型传参考视频，会直接返回错误，不会静默忽略参数。
+
+### 接入 New API
+
+Studio 可以作为 New API 的海螺渠道上游，供其他调用方使用。
+
+- 渠道类型选 MiniMax（`ChannelTypeMiniMax`），Base URL 填 Studio 的 HTTPS 根地址，**不要带 `/v1`**；Key 填 Studio 的实例 Key。
+- V1 模型直接填官方九个 ID。H3 系列走 `/v2`，New API 目前只识别 `MiniMax-H3` 与 `MiniMax-H3-Max`；`Highspeed`、`Lite` 会被当作 V1 路由，不要在这条链路里使用。
+- New API 在 V1 任务完成后会再请求 `GET /v1/files/retrieve`，V2 则直接下载 `task.content.url`。两者都是免鉴权签名地址，需要按下文设置 `TELA_PUBLIC_BASE_URL`，否则地址可能拼成内网或平台改写后的 Host。
+- V2 的用量按查询返回的 `task.resolution`、`task.usage.output_seconds`、`task.usage.input_image_count`、`task.usage.input_seconds` 结算，Studio 已按这四个字段返回。
+- `callback_url` 在两套协议里都未实现，调用方需轮询查询接口。
+
+
+### OpenAI / Sora 接口
 
 第三方软件选择支持自定义模型的 **OpenAI/Sora 视频渠道**。Base URL 填 Studio 的 HTTPS 入口加 `/v1`，保留平台代理的路径前缀。如果客户端自动补 `/v1`，只填写入口。API Key 填启动时设置的值，模型从下表选择。
 
@@ -173,9 +198,11 @@ Studio 首次启动时会自动初始化 API Key，默认值为 `sky-defaultjshd
 
 ### 在 Studio 复制接入配置
 
-打开右上角「API 接入」，面板会显示当前页面对应的 API 地址（含平台代理前缀）、实例 Key、当前网页请求携带的完整 Cookie 头和模型 ID。Cookie 在服务器内存中随请求读取后直接返回，不写入文件或日志，关闭面板会从页面清空。此方式可取得 HttpOnly Cookie。直连仙宫云公网端口时实测仅凭 Bearer Key 即可读取模型列表，不需要 Cookie。只有目标代理另外要求登录态时，客户端才需要发送 `Cookie: <cookies>`。
+打开右上角运行状态胶囊或齿轮，在设置弹窗的「API 接入」区域查看配置。面板会显示当前页面对应的 API 地址（含平台代理前缀）、实例 Key、当前网页请求携带的完整 Cookie 头和模型 ID。Cookie 在服务器内存中随请求读取后直接返回，不写入文件或日志，关闭面板会从页面清空。此方式可取得 HttpOnly Cookie。直连仙宫云公网端口时实测仅凭 Bearer Key 即可读取模型列表，不需要 Cookie。只有目标代理另外要求登录态时，客户端才需要发送 `Cookie: <cookies>`。
 
 需要更换 Key 时，点击「随机重新生成 Key」并确认。旧 Key 随即失效。Studio 页面没有账号登录时，能够访问实例页面的人都能读取或重置该实例 Key，镜像部署后请及时轮换。
+
+海螺原生协议的 `files/retrieve` 会返回带签名的 `download_url`，客户端下载成片时可以不带 Authorization。地址优先取 `TELA_PUBLIC_BASE_URL`，否则按请求的转发头或 Host 推导。经过 `portal.py` 等会改写 Host、丢弃 `X-Forwarded-*` 的代理时，必须把 `TELA_PUBLIC_BASE_URL` 设置为浏览器可访问的 Studio 公网根地址；平台要求路径前缀时也保留该前缀，末尾不要带 `/v1`。变量需注入 Studio 进程；由次元创作自动拉起时，设置在次元创作的启动环境中并重启。若 7860 的 Studio 已在运行，必须先停止旧进程再重启，单重启次元创作只会复用旧进程，不会让它获得新变量。验收时确认返回的下载地址不含 `localhost` / `127.0.0.1`，且不带请求头 GET 能得到 `video/mp4`。AutoDL 示例见 [AutoDL 部署第 6 节](文档/AutoDL部署.md#6-启动服务)。
 
 用 OpenAI Python SDK 提交、轮询并保存 MP4。将下面整块命令放在调用端的 Bash 终端执行，需要已安装 `openai`。
 

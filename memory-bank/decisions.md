@@ -22,6 +22,11 @@ Studio 首次启动以用户指定的 `sky-defaultjshdakl23456` 初始化该仙�
 
 「暗色放映室」的作品库读取网页和 API Key 任务。复用把旧任务的提示词、生成参数和仍存在的素材载入创作页，随后提交会分配新的任务编号和输出文件。API 输出使用 `video_<job_id>.mp4`，网页媒体接口、单条下载和批量下载均允许该文件名。多参考详情按 `payload.refs` 的原始顺序展示素材，并给出 `Picture N`、`Video N` 和外部音频标签。历史记录缺少显示名称时回退到文件标识。记录保留时，页面会明确标出已清理的素材或成片。参见 [配套资产 README](../README.md#创作任务与作品复用)。
 
+## 海螺协议与 New API 对接
+
+Studio 要作为 New API 的海螺渠道上游，协议按官方标准而不是一套标准套所有模型。V1 与 V2 各自维护模型能力表（`HAILUO_NATIVE_MODELS`、`H3_V2_MODELS`），模式、分辨率、时长、比例限制都从表里取：`T2V-01` 不能收图，`MiniMax-Hailuo-2.3` 没有尾帧，`MiniMax-Hailuo-02` 才有首尾帧，`S2V-01` 只收 `subject_reference`；V2 的文生必须给具体 `ratio`，首尾帧 `ratio` 恒为 `adaptive`。用户按模型 ID 选错时直接返回业务错误，不做静默降级；图片超过首尾帧两张时自动改走多参考（全能参考）生成。
+
+New API 对上游的硬性要求决定了响应结构，改动查询接口时不能退回去：V1 创建要 `base_resp.status_code=0` 加 `task_id`，查询的 `status` 只能是 `Preparing/Queueing/Processing/Success/Fail`，成功要带 `file_id` 与 `video_width`/`video_height`（用于按实际分辨率结算），`GET /v1/files/retrieve` 的 `download_url` 必须绝对并免鉴权可 GET。V2 查询必须是 `{task:{...}}`，`status` 用 `queued/running/succeeded/failed/cancelled`，失败的 `task.error.message` 作为任务失败原因，成功时 `task.content.url` 会被调用方无鉴权下载，所以必须是签名绝对地址；结算读取 `task.resolution` 与 `task.usage` 的 `output_seconds`、`input_image_count`、`input_seconds`。两套协议都不实现 `callback_url`，调用方轮询。New API 只把 `MiniMax-H3`、`MiniMax-H3-Max` 当 V2 模型，`Highspeed`、`Lite` 会被路由到 V1。
 ## Tela 升级与 AnyFlow
 
 Tela 默认版本升级到 v0.5.8，选择 cu134 构建：驱动 610.43.03 满足 R580+，包体 482 MB 比 cu128 的 611 MB 小，且包含 L2 cache hint 优化。官方无后缀包名继续等同于 cu128，保留兼容；本地 `代码/resource/` 的 v0.5.1 备用包只用于回滚，不再作为默认安装源。

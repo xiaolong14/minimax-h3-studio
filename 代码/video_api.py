@@ -29,7 +29,13 @@ from video_jobs import FINISHED_JOB_STATES
 
 MODEL_BY_MODE = {"text": "minimax-h3-t2v", "image": "minimax-h3-i2v", "references": "minimax-h3-r2v"}
 MODEL_MODES = {model: mode for mode, model in MODEL_BY_MODE.items()}
-H3_V2_MODELS = {"MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"}
+# 海螺 V2 官方模型：分辨率与最小时长逐个模型声明，不能拿一套标准套所有模型。
+H3_V2_MODELS = {
+    "MiniMax-H3": {"resolutions": ("480P", "768P", "2K"), "min_duration": 4, "reference_needs_ratio": False},
+    "MiniMax-H3-Highspeed": {"resolutions": ("480P", "768P"), "min_duration": 4, "reference_needs_ratio": False},
+    "MiniMax-H3-Lite": {"resolutions": ("480P", "768P"), "min_duration": 4, "reference_needs_ratio": True},
+    "MiniMax-H3-Max": {"resolutions": ("480P", "768P"), "min_duration": 5, "reference_needs_ratio": False},
+}
 DEFAULT_SIZE = "864x480"
 MIN_SECONDS, MAX_SECONDS, MAX_EXTENSION_SECONDS = 3, 15, 20
 MAX_FRAME_PIXELS = 1920 * 1088
@@ -60,12 +66,40 @@ H3_EXTENSION_FIELDS = RENDER_OPTIONS | {"size"}
 H3_RESOLUTION_HEIGHTS = {"480P": 480, "768P": 768, "2K": 1080}
 H3_RATIOS = {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 # 海螺原生协议：官方状态名、分辨率档位、错误码与本地 H3 都不同名，这里做一层映射。
-HAILUO_NATIVE_PATHS = {"/v1/video_generation", "/v1/query/video_generation", "/v1/files/retrieve"}
+# 海螺 V1 原生协议：官方每个模型的模式、首尾帧、分辨率与时长都不同，逐项对齐 platform.minimax 文档。
+HAILUO_NATIVE_MODELS = {
+    # 01 系列固定 720P、6 秒：文生模型不收图片，图生模型只收首帧。
+    "T2V-01-Director": {"modes": {"text"}, "last_frame": False, "multi_image": False,
+                        "resolutions": ("720P",), "durations": (6,)},
+    "T2V-01": {"modes": {"text"}, "last_frame": False, "multi_image": False,
+               "resolutions": ("720P",), "durations": (6,)},
+    "I2V-01-Director": {"modes": {"frame"}, "last_frame": False, "multi_image": False,
+                        "resolutions": ("720P",), "durations": (6,)},
+    "I2V-01-live": {"modes": {"frame"}, "last_frame": False, "multi_image": False,
+                    "resolutions": ("720P",), "durations": (6,)},
+    "I2V-01": {"modes": {"frame"}, "last_frame": False, "multi_image": False,
+               "resolutions": ("720P",), "durations": (6,)},
+    # S2V-01 只接受主体参考（subject_reference），不收普通首帧。
+    "S2V-01": {"modes": {"subject"}, "last_frame": False, "multi_image": True,
+               "resolutions": ("720P",), "durations": (6,)},
+    # 2.3 支持文生与首帧图生，没有尾帧；2.3-Fast 只支持首帧图生。
+    "MiniMax-Hailuo-2.3": {"modes": {"text", "frame"}, "last_frame": False, "multi_image": False,
+                           "resolutions": ("768P", "1080P"), "durations": (6, 10)},
+    "MiniMax-Hailuo-2.3-Fast": {"modes": {"frame"}, "last_frame": False, "multi_image": False,
+                                "resolutions": ("768P", "1080P"), "durations": (6, 10)},
+    # 02 是唯一支持首尾帧的 V1 模型，也是唯一支持 512P 的模型（首尾帧时不可用 512P）。
+    "MiniMax-Hailuo-02": {"modes": {"text", "frame"}, "last_frame": True, "multi_image": True,
+                          "resolutions": ("512P", "768P", "1080P"), "durations": (6, 10)},
+}
+# 官方分辨率档位换算成本地可推理尺寸：宽度向上对齐 32 的倍数。
+HAILUO_NATIVE_SIZES = {"512P": "864x480", "720P": "1280x704", "768P": "1376x768", "1080P": "1920x1088"}
+HAILUO_NATIVE_PATHS = {
+    "/v1/video_generation", "/v1/query/video_generation", "/v1/files/retrieve", "/v1/files/upload",
+}
 HAILUO_NATIVE_STATUS = {
-    "queued": "Queueing", "loading": "Processing", "generating": "Processing",
+    "queued": "Queueing", "loading": "Preparing", "generating": "Processing",
     "cancelling": "Processing", "completed": "Success", "failed": "Fail", "cancelled": "Fail",
 }
-HAILUO_NATIVE_RESOLUTIONS = {"512P": "480P", "768P": "768P", "1080P": "2K"}
 HAILUO_NATIVE_ERROR_CODES = {
     400: 2013, 401: 1004, 403: 1004, 404: 2013, 409: 2013,
     413: 2013, 415: 2013, 429: 1002, 500: 1000, 503: 1000,
@@ -480,6 +514,7 @@ class VideoAPI:
         return file_id
 
     def create_h3_v2(self):
+        """海螺 V2 原生视频生成：按官方 content 规则解析多模态素材，再转成本地 H3 任务。"""
         if self.handler.headers.get_content_type() != "application/json":
             raise VideoAPIError(415, "H3 V2 创建接口仅接受 application/json。", "unsupported_media_type")
         data, files = self.body()
@@ -494,17 +529,25 @@ class VideoAPI:
             field = min(unknown)
             raise VideoAPIError(400, f"不支持字段 {field}。", param=field)
         model = data.get("model")
-        if not isinstance(model, str) or model not in H3_V2_MODELS and model not in MODEL_MODES:
-            raise VideoAPIError(400, "model 须为 MiniMax H3 系列模型。", param="model")
+        official = H3_V2_MODELS.get(model) if isinstance(model, str) else None
+        if official is None and not (isinstance(model, str) and model in MODEL_MODES):
+            raise VideoAPIError(400, "model 须为 MiniMax-H3 系列模型。", param="model")
+        extensions = data.get("extensions", {})
+        if not isinstance(extensions, dict):
+            raise VideoAPIError(400, "extensions 须为对象。", param="extensions")
+        unknown_extensions = extensions.keys() - H3_EXTENSION_FIELDS
+        if unknown_extensions:
+            field = min(unknown_extensions)
+            raise VideoAPIError(400, f"不支持 H3 Studio 扩展字段 {field}。", param=f"extensions.{field}")
         content = data.get("content")
-        if not isinstance(content, list):
-            raise VideoAPIError(400, "content 须为多模态输入数组。", param="content")
+        if not isinstance(content, list) or not content:
+            raise VideoAPIError(400, "content 须为非空的多模态输入数组。", param="content")
         text_items = [item.get("text") for item in content
                       if isinstance(item, dict) and item.get("type") == "text"]
         if len(text_items) != 1 or not isinstance(text_items[0], str) or not text_items[0].strip():
             raise VideoAPIError(400, "content 须包含一个非空 text 项。", param="content")
         prompt = text_items[0]
-        frame_items, reference_items = [], []
+        all_images, bare_images, reference_items, frame_items = [], [], [], {}
         for item in content:
             if not isinstance(item, dict) or item.get("type") == "text":
                 continue
@@ -512,10 +555,14 @@ class VideoAPI:
             if kind is None:
                 raise VideoAPIError(400, "content 含有不支持的素材类型。", param="content")
             role = item.get("role")
-            if kind == "image" and role is None:
-                role = "first_frame" if sum(value.get("type") == "image_url" for value in content if isinstance(value, dict)) == 1 else None
-            if role in ("first_frame", "last_frame") and kind == "image":
-                frame_items.append((role, item))
+            if kind == "image":
+                all_images.append(item)
+            if role is None and kind == "image":
+                bare_images.append(item)
+            elif role in ("first_frame", "last_frame") and kind == "image":
+                if role in frame_items:
+                    raise VideoAPIError(400, "首帧和尾帧各最多一张。", param="content")
+                frame_items[role] = item
             elif role == "reference_image" and kind == "image":
                 reference_items.append((kind, item))
             elif role == "reference_video" and kind == "video":
@@ -526,31 +573,66 @@ class VideoAPI:
                 raise VideoAPIError(400, f"素材 role 与类型不匹配：{role or '未设置'}。", param="content")
         if frame_items and reference_items:
             raise VideoAPIError(400, "首尾帧与多模态参考素材不能混用。", param="content")
-        if len(frame_items) > 2 or len({role for role, _ in frame_items}) != len(frame_items):
-            raise VideoAPIError(400, "首帧和尾帧各最多一张。", param="content")
+        if not reference_items and len(all_images) > 2:
+            # 首尾帧最多两张图：多出来的图片自动改走全能参考，不再直接拒绝多图请求。
+            reference_items = [("image", item) for item in all_images]
+            frame_items, bare_images = {}, []
+        if reference_items and bare_images:
+            # 已有参考素材时，未标 role 的图片按参考图处理。
+            reference_items = [("image", item) for item in bare_images] + reference_items
+            bare_images = []
+        if not reference_items:
+            for item in bare_images:
+                if "first_frame" not in frame_items:
+                    frame_items["first_frame"] = item
+                elif "last_frame" not in frame_items:
+                    frame_items["last_frame"] = item
         mode = "references" if reference_items else "image" if frame_items else "text"
         if model in MODEL_MODES and MODEL_MODES[model] != mode:
             raise VideoAPIError(400, "所选模型与 content 素材组合不匹配。", param="content")
-        if mode == "references" and not any(kind in ("image", "video") for kind, _ in reference_items):
-            raise VideoAPIError(400, "多参考生成至少需要一张图片或一段视频。", param="content")
-        resolution = data.get("resolution")
-        ratio = data.get("ratio", "adaptive")
-        if not isinstance(resolution, str) or resolution not in H3_RESOLUTION_HEIGHTS:
+        if mode == "references":
+            counts = {kind: sum(item_kind == kind for item_kind, _ in reference_items)
+                      for kind in ("image", "video", "audio")}
+            if not (counts["image"] or counts["video"]):
+                raise VideoAPIError(400, "多参考生成至少需要一张图片或一段视频。", param="content")
+            if counts["image"] > 9:
+                raise VideoAPIError(400, "多参考生成最多支持 9 张参考图片。", param="content")
+            if official is not None and "size" not in extensions:
+                # 未显式指定 Studio 尺寸时按官方上限校验参考视频和参考音频。
+                if counts["video"] > 3 or counts["audio"] > 3:
+                    raise VideoAPIError(400, "MiniMax H3 V2 原生接口最多支持 3 段参考视频和 3 条参考音频。",
+                                        param="content")
+        resolution = data.get("resolution", "768P")
+        if not isinstance(resolution, str):
+            raise VideoAPIError(400, "resolution 须为字符串。", param="resolution")
+        if official is not None:
+            if resolution not in official["resolutions"]:
+                raise VideoAPIError(400, f"{model} 支持的分辨率为 {'、'.join(official['resolutions'])}。",
+                                    param="resolution")
+        elif resolution not in H3_RESOLUTION_HEIGHTS:
             raise VideoAPIError(400, "resolution 须为 480P、768P 或 2K。", param="resolution")
-        if not isinstance(ratio, str) or ratio != "adaptive" and ratio not in H3_RATIOS:
+        duration = data.get("duration")
+        if type(duration) is not int:
+            raise VideoAPIError(400, "duration 为必填整数。", param="duration")
+        minimum_duration = official["min_duration"] if official is not None else MIN_SECONDS
+        if not minimum_duration <= duration <= MAX_SECONDS:
+            raise VideoAPIError(400, f"{model or '本地 H3'} 时长须为 {minimum_duration}–{MAX_SECONDS} 秒整数。",
+                                param="duration")
+        ratio = data.get("ratio")
+        if ratio is not None and ratio != "adaptive" and ratio not in H3_RATIOS:
             raise VideoAPIError(400, "ratio 须为 adaptive 或受支持的宽高比。", param="ratio")
-        extensions = data.get("extensions", {})
-        if not isinstance(extensions, dict):
-            raise VideoAPIError(400, "extensions 须为对象。", param="extensions")
-        unknown_extensions = extensions.keys() - H3_EXTENSION_FIELDS
-        if unknown_extensions:
-            field = min(unknown_extensions)
-            raise VideoAPIError(400, f"不支持 H3 Studio 扩展字段 {field}。", param=f"extensions.{field}")
-        if model in H3_V2_MODELS and "size" not in extensions:
-            video_count = sum(kind == "video" for kind, _ in reference_items)
-            audio_count = sum(kind == "audio" for kind, _ in reference_items)
-            if video_count > 3 or audio_count > 3:
-                raise VideoAPIError(400, "MiniMax H3 V2 原生接口最多支持 3 段参考视频和 3 条参考音频。", param="content")
+        if mode == "text":
+            # 官方：文生视频必须给具体比例，adaptive 不适用于纯文本输入。
+            if ratio is None or ratio == "adaptive":
+                raise VideoAPIError(400, "文生视频必须指定具体 ratio，不能使用 adaptive。", param="ratio")
+        elif mode == "image":
+            # 官方：首尾帧的画幅由输入图片决定，ratio 恒为 adaptive，其他合法值会被忽略。
+            ratio = "adaptive"
+        else:
+            ratio = ratio or "adaptive"
+            if ratio == "adaptive" and official is not None and official["reference_needs_ratio"]:
+                raise VideoAPIError(400, f"{model} 的多参考生成需要显式指定 ratio，不能使用 adaptive。",
+                                    param="ratio")
         generate_audio = data.get("generate_audio", True)
         if not isinstance(generate_audio, bool):
             raise VideoAPIError(400, "generate_audio 须为布尔值。", param="generate_audio")
@@ -560,29 +642,27 @@ class VideoAPI:
             raise VideoAPIError(400, "response_format 须为 task 或 flat。", param="response_format")
         if data.get("callback_url"):
             raise VideoAPIError(400, "Studio 暂不支持 callback_url。", "unsupported_operation", "callback_url")
-        if data.get("extra") not in (None, {}):
-            raise VideoAPIError(400, "Studio 暂不支持 MiniMax extra 参数。", "unsupported_operation", "extra")
+        extra = data.get("extra")
+        if extra not in (None, {}):
+            if not isinstance(extra, dict):
+                raise VideoAPIError(400, "extra 须为对象。", param="extra")
+            unknown_extra = extra.keys() - {"prompt_expansion_mode"}
+            if unknown_extra:
+                field = "extra." + min(unknown_extra)
+                raise VideoAPIError(400, f"不支持字段 {field}。", param=field)
+            expansion = extra.get("prompt_expansion_mode")
+            if expansion is not None and expansion not in ("disabled", "balanced", "quality"):
+                raise VideoAPIError(400, "extra.prompt_expansion_mode 须为 disabled、balanced 或 quality。",
+                                    param="extra.prompt_expansion_mode")
+            # 官方只有 Max 系列支持提示词扩写；Studio 本地引擎不做扩写，按合法值接受即可。
         source_audio = extensions.get("source_audio")
         if "source_audio" in extensions and (
             not isinstance(source_audio, str) or not source_audio.startswith("mm_file://")
         ):
             raise VideoAPIError(400, "extensions.source_audio 须为 mm_file:// 文件引用。", param="extensions.source_audio")
-        if ratio == "adaptive":
-            ratio_for_size = "16:9"
-        else:
-            ratio_for_size = ratio
+        ratio_for_size = "16:9" if ratio == "adaptive" else ratio
         size = extensions.get("size") or h3_resolution_size(resolution, ratio_for_size)
         clip_size(size)
-        duration = data.get("duration")
-        if type(duration) is not int:
-            raise VideoAPIError(400, "duration 为必填整数。", param="duration")
-        if model in H3_V2_MODELS and "size" not in extensions:
-            minimum_duration = 5 if model == "MiniMax-H3-Max" else 4
-            if not minimum_duration <= duration <= MAX_SECONDS:
-                raise VideoAPIError(400, f"{model} 时长须为 {minimum_duration}–{MAX_SECONDS} 秒整数。", param="duration")
-            if (model == "MiniMax-H3" and resolution == "480P") or (model != "MiniMax-H3" and resolution == "2K"):
-                supported = "768P 或 2K" if model == "MiniMax-H3" else "480P 或 768P"
-                raise VideoAPIError(400, f"{model} 支持的分辨率为 {supported}。", param="resolution")
         audio_mode = extensions.get("audio", "generate" if generate_audio else "none")
         if audio_mode not in ("generate", "forced", "none"):
             raise VideoAPIError(400, "extensions.audio 须为 generate、forced 或 none。", param="extensions.audio")
@@ -596,6 +676,8 @@ class VideoAPI:
             "h3_resolution": resolution,
             "h3_ratio": ratio,
             "h3_response_format": data.get("response_format", "task"),
+            "h3_input_image_count": len(all_images),
+            "h3_input_seconds": 0,
         }
         for field, value in extensions.items():
             if field in RENDER_OPTIONS:
@@ -607,8 +689,9 @@ class VideoAPI:
             internal["audio"] = "none"
         owned_uploads = []
         first_audio = None
+        input_seconds = 0.0
         if mode == "image":
-            for role, item in frame_items:
+            for role, item in frame_items.items():
                 url = self.h3_v2_media_url(item, "image")
                 reference = {"file_id": upload_id(url.removeprefix("mm_file://"))} if url.startswith("mm_file://") else {"image_url": url}
                 internal["input_reference" if role == "first_frame" else "last_frame"] = reference
@@ -621,11 +704,15 @@ class VideoAPI:
                     references.append(file_id)
                     if kind == "audio" and first_audio is None:
                         first_audio = file_id
+                    elif kind == "video":
+                        # 参考视频时长参与海螺的输入计费，读不到时按 0 处理。
+                        input_seconds += self.reference_seconds(self.upload_dir / file_id)
             except Exception:
                 for path in owned_uploads:
                     Path(path).unlink(missing_ok=True)
                 raise
             internal["references"] = references
+            internal["h3_input_seconds"] = round(input_seconds, 2)
         if source_audio is not None:
             internal["source_audio"] = upload_id(source_audio.removeprefix("mm_file://"))
         if audio_mode == "forced" and first_audio:
@@ -660,8 +747,14 @@ class VideoAPI:
             "modality": "video",
         }
         if status == "succeeded":
-            task["content"] = {"url": f"/v1/videos/video_{job.job_id}/content"}
-            task["usage"] = {"total_seconds": seconds, "input_seconds": 0, "output_seconds": seconds}
+            # 海螺 V2 的成片地址必须可直接 GET（调用方通常不带鉴权头），所以给绝对签名地址。
+            task["content"] = {"url": self.native_download_url(job.job_id)}
+            task["usage"] = {
+                "total_seconds": seconds,
+                "output_seconds": seconds,
+                "input_image_count": int(job.request.get("h3_input_image_count", 0)),
+                "input_seconds": job.request.get("h3_input_seconds", 0),
+            }
         elif status in ("failed", "cancelled"):
             task["error"] = {
                 "code": job.error_code or "generation_failed",
@@ -672,8 +765,23 @@ class VideoAPI:
         else:
             self.handler.send_json(200, {"task": task})
 
+    def native_image_refs(self, value, field):
+        """展开海螺图片字段：官方为单值，数组按多图请求处理，逐项校验。"""
+        if value is None:
+            return []
+        if isinstance(value, dict):
+            value = value.get("file_id") or value.get("image_file_id") or value.get("image") or value.get("url")
+        if isinstance(value, list):
+            refs = []
+            for item in value:
+                refs.extend(self.native_image_refs(item, field))
+            return refs
+        if not isinstance(value, str) or not value:
+            raise VideoAPIError(400, f"{field} 须提供图片地址、Base64 或文件 ID。", param=field)
+        return [value]
+
     def native_media_ref(self, value, field):
-        """把海螺原生图片字段转成本地首尾帧引用，支持文件 ID、公网 URL 与 Base64。"""
+        """把单个海螺图片字段转成本地首尾帧引用，支持文件 ID、公网 URL、Base64 与 mm_file。"""
         if isinstance(value, dict):
             value = value.get("file_id") or value.get("image_file_id") or value.get("image") or value.get("url")
         if isinstance(value, list):
@@ -682,86 +790,151 @@ class VideoAPI:
             raise VideoAPIError(400, "素材须提供文件 ID 或图片地址。", param=field)
         if value.startswith(("http://", "https://", "data:")):
             return {"image_url": value}
+        if value.startswith("mm_file://"):
+            return {"file_id": upload_id(value.removeprefix("mm_file://"))}
         return {"file_id": value if value.startswith("file-") else f"file-{value}"}
+
+    def native_local_image_id(self, value, owned_uploads):
+        """把海螺图片引用落成本地素材文件 ID；公网地址与 Base64 会先下载保存。"""
+        if value.startswith(("http://", "https://", "data:", "mm_file://")):
+            return self.h3_v2_materialize(value, "image", owned_uploads)
+        file_id = upload_id(value)
+        self.handler.resolve_upload(file_id, "参考图", IMAGE_SUFFIXES)
+        return file_id
+
+    def reference_seconds(self, path):
+        """尽力读取参考视频时长，供海螺 V2 的输入用量结算使用；读不到按 0 处理。"""
+        try:
+            return inspect_clip(path)[0]
+        except Exception:
+            return 0.0
 
     def native_reference_ids(self, subjects, owned_uploads):
         """把海螺 subject_reference 里的角色参考图转成本地多参考文件 ID。"""
         if subjects is None:
             return []
-        if not isinstance(subjects, list):
-            raise VideoAPIError(400, "subject_reference 须为数组。", param="subject_reference")
+        if not isinstance(subjects, list) or not subjects:
+            raise VideoAPIError(400, "subject_reference 须为非空数组。", param="subject_reference")
+        if len(subjects) > 1:
+            raise VideoAPIError(400, "subject_reference 目前只支持一个主体。", param="subject_reference")
         ids = []
         for item in subjects:
             if not isinstance(item, dict):
                 raise VideoAPIError(400, "subject_reference 每项须为对象。", param="subject_reference")
             if item.get("type") not in (None, "character"):
                 raise VideoAPIError(400, "subject_reference.type 仅支持 character。", param="subject_reference")
-            value = item.get("image_file_id") or item.get("image") or item.get("file_id")
-            if isinstance(value, list):
-                value = value[0] if value else None
-            if not isinstance(value, str) or not value:
-                raise VideoAPIError(400, "subject_reference 须提供 image_file_id 或 image。",
-                                    param="subject_reference")
-            if value.startswith(("http://", "https://", "data:", "mm_file://")):
-                ids.append(self.h3_v2_materialize(value, "image", owned_uploads))
-            else:
-                ids.append(upload_id(value))
+            images = item.get("image")
+            if images is None:
+                images = item.get("image_file_id") or item.get("file_id")
+            if isinstance(images, str):
+                images = [images]
+            if not isinstance(images, list) or not images:
+                raise VideoAPIError(400, "subject_reference 须提供 image 图片数组。", param="subject_reference")
+            for value in images:
+                if isinstance(value, dict):
+                    value = value.get("url") or value.get("file_id")
+                if not isinstance(value, str) or not value:
+                    raise VideoAPIError(400, "subject_reference.image 须为图片地址或文件 ID。",
+                                        param="subject_reference")
+                ids.append(self.native_local_image_id(value, owned_uploads))
         return ids
 
     def create_native(self):
-        """海螺原生视频生成：接收官方字段，转成本地 H3 任务并返回 task_id。"""
+        """海螺 V1 原生视频生成：按模型能力表校验字段，再转成本地 H3 任务。"""
         if self.handler.headers.get_content_type() != "application/json":
             raise VideoAPIError(415, "海螺接口仅接受 application/json。", "unsupported_media_type")
         data, files = self.body()
         if files:
             raise VideoAPIError(400, "海螺接口请用 JSON 传图片地址或文件 ID。")
         allowed = {
-            "model", "prompt", "prompt_optimizer", "first_frame_image", "last_frame_image",
-            "subject_reference", "duration", "resolution", "callback_url", "aigc_watermark",
-            "watermark_info", "fast_pretreatment",
+            "model", "prompt", "prompt_optimizer", "fast_pretreatment", "first_frame_image",
+            "last_frame_image", "subject_reference", "duration", "resolution", "callback_url",
+            "aigc_watermark", "watermark_info",
         }
         unknown = data.keys() - allowed
         if unknown:
             field = min(unknown)
             raise VideoAPIError(400, f"不支持字段 {field}。", param=field)
+        model = data.get("model")
+        capability = HAILUO_NATIVE_MODELS.get(model) if isinstance(model, str) else None
+        if capability is None:
+            hint = "；H3 系列请改用 /v2/video_generation" if isinstance(model, str) and model.startswith("MiniMax-H3") else ""
+            raise VideoAPIError(400, f"model 须为海螺视频模型：{'、'.join(HAILUO_NATIVE_MODELS)}{hint}。",
+                                param="model")
         prompt = data.get("prompt")
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise VideoAPIError(400, "prompt 为必填项。", param="prompt")
+        if prompt is not None and not isinstance(prompt, str):
+            raise VideoAPIError(400, "prompt 须为字符串。", param="prompt")
+        prompt = (prompt or "").strip()
+        if len(prompt) > 2000:
+            raise VideoAPIError(400, "prompt 最多 2000 个字符。", param="prompt")
         if data.get("callback_url"):
             raise VideoAPIError(400, "Studio 暂不支持 callback_url。", "unsupported_operation", "callback_url")
-        first = data.get("first_frame_image")
-        last = data.get("last_frame_image")
-        owned_uploads = []
+        for field in ("aigc_watermark", "prompt_optimizer", "fast_pretreatment"):
+            if field in data and type(data[field]) is not bool:
+                raise VideoAPIError(400, f"{field} 须为布尔值。", param=field)
+        first_refs = self.native_image_refs(data.get("first_frame_image"), "first_frame_image")
+        last_refs = self.native_image_refs(data.get("last_frame_image"), "last_frame_image")
+        subjects = data.get("subject_reference")
+        images = first_refs + last_refs
+        if subjects and images:
+            raise VideoAPIError(400, "首尾帧图片与 subject_reference 不能同时使用。", param="subject_reference")
+        if subjects and "subject" not in capability["modes"]:
+            raise VideoAPIError(400, f"{model} 不支持 subject_reference；角色参考请使用 S2V-01。",
+                                param="subject_reference")
+        if images and "frame" not in capability["modes"]:
+            raise VideoAPIError(400, f"{model} 不接受首尾帧图片；图生请使用支持图生的模型。",
+                                param="first_frame_image")
+        if last_refs and not capability["last_frame"]:
+            raise VideoAPIError(400, f"{model} 只支持首帧图片，尾帧请使用 MiniMax-Hailuo-02。",
+                                param="last_frame_image")
+        multiple = len(first_refs) > 1 or len(last_refs) > 1
+        if images and (multiple or len(images) > 2) and not capability["multi_image"]:
+            raise VideoAPIError(400, f"{model} 最多接收一张首帧和一张尾帧；多图请使用 MiniMax-Hailuo-02。",
+                                param="first_frame_image")
+        mode = "frame" if images else "subject" if subjects else "text"
+        # 图片多于首尾帧的两张时，自动改走多参考（全能参考）生成。
+        reference_mode = bool(images) and (multiple or len(images) > 2)
+        if mode == "text" and not prompt:
+            raise VideoAPIError(400, "文生视频须提供 prompt。", param="prompt")
+        default_resolution = "768P" if "768P" in capability["resolutions"] else capability["resolutions"][0]
+        resolution = data.get("resolution", default_resolution)
+        if resolution not in capability["resolutions"]:
+            raise VideoAPIError(400, f"{model} 支持的分辨率为 {'、'.join(capability['resolutions'])}。",
+                                param="resolution")
+        duration = data.get("duration", 6)
+        if type(duration) is not int or duration not in capability["durations"]:
+            supported = "、".join(str(value) for value in capability["durations"])
+            raise VideoAPIError(400, f"{model} 的 duration 只支持 {supported} 秒。", param="duration")
+        if resolution == "1080P" and duration != 6:
+            raise VideoAPIError(400, f"{model} 的 1080P 只支持 6 秒。", param="resolution")
+        if resolution == "512P" and (reference_mode or (mode == "frame" and last_refs)):
+            raise VideoAPIError(400, "首尾帧生成不支持 512P。", param="resolution")
         internal = {
-            "prompt": prompt, "audio": "generate", "h3_ratio": "adaptive",
-            "h3_response_format": "task", "h3_model": "MiniMax-H3",
+            "prompt": prompt or "让画面自然运动，镜头保持稳定。",
+            "size": HAILUO_NATIVE_SIZES[resolution],
+            "seconds": duration,
+            "audio": "generate",
+            "h3_model": model,
+            "h3_resolution": resolution,
+            "h3_ratio": "adaptive",
+            "h3_response_format": "task",
         }
-        if data.get("model") in H3_V2_MODELS:
-            internal["h3_model"] = data["model"]
+        owned_uploads = []
         try:
-            references = self.native_reference_ids(data.get("subject_reference"), owned_uploads)
-            if references and (first or last):
-                raise VideoAPIError(400, "首尾帧与角色参考图不能同时使用。", param="subject_reference")
-            if references:
+            if reference_mode:
                 internal["model"] = MODEL_BY_MODE["references"]
-                internal["references"] = references
-            elif first or last:
+                internal["references"] = [self.native_local_image_id(value, owned_uploads) for value in images]
+            elif subjects:
+                internal["model"] = MODEL_BY_MODE["references"]
+                internal["references"] = self.native_reference_ids(subjects, owned_uploads)
+            elif images:
                 internal["model"] = MODEL_BY_MODE["image"]
-                if first is not None:
-                    internal["input_reference"] = self.native_media_ref(first, "first_frame_image")
-                if last is not None:
-                    internal["last_frame"] = self.native_media_ref(last, "last_frame_image")
+                if first_refs:
+                    internal["input_reference"] = self.native_media_ref(first_refs[0], "first_frame_image")
+                if last_refs:
+                    internal["last_frame"] = self.native_media_ref(last_refs[0], "last_frame_image")
             else:
                 internal["model"] = MODEL_BY_MODE["text"]
-            resolution = data.get("resolution", "768P")
-            if resolution not in HAILUO_NATIVE_RESOLUTIONS:
-                raise VideoAPIError(400, "resolution 须为 512P、768P 或 1080P。", param="resolution")
-            internal["h3_resolution"] = HAILUO_NATIVE_RESOLUTIONS[resolution]
-            internal["size"] = h3_resolution_size(internal["h3_resolution"], "16:9")
-            duration = data.get("duration", 6)
-            if type(duration) is not int or not MIN_SECONDS <= duration <= MAX_SECONDS:
-                raise VideoAPIError(400, f"duration 须为 {MIN_SECONDS}–{MAX_SECONDS} 的整数秒。", param="duration")
-            internal["seconds"] = duration
             self.create(data_override=internal, owned_uploads=owned_uploads, h3_v2=True, native=True)
         except Exception:
             for path in owned_uploads:
@@ -769,7 +942,7 @@ class VideoAPI:
             raise
 
     def query_native(self, query):
-        """海螺原生任务查询：返回官方状态名，完成时带成片 file_id。"""
+        """海螺原生任务查询：返回官方状态名，成功时带成片 file_id 与实际分辨率。"""
         task_id = (query.get("task_id") or [""])[0]
         match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", task_id)
         job = self.jobs.get(match[1], api=True) if match else None
@@ -782,13 +955,16 @@ class VideoAPI:
                    "base_resp": {"status_code": 0, "status_msg": "success"}}
         if status == "Success":
             payload["file_id"] = f"file-{job.job_id}"
+            # 海螺查询接口成功时返回实际分辨率，接入方（例如 New API）按它结算。
+            width, height = job.video["size"].split("x")
+            payload["video_width"], payload["video_height"] = int(width), int(height)
         elif status == "Fail":
             payload["base_resp"] = {"status_code": 2013, "status_msg": job.error or "视频生成失败。"}
         self.handler.send_json(200, payload)
 
     def retrieve_native(self, query):
-        """海螺原生文件检索：返回成片信息和可直接下载的签名地址。"""
-        file_id = (query.get("file_id") or [""])[0]
+        """海螺原生文件检索：file_id 兼容带前缀与裸任务号，返回可直接下载的签名地址。"""
+        file_id = (query.get("file_id") or query.get("task_id") or [""])[0]
         job_id = file_id.removeprefix("file-")
         match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", job_id)
         job = self.jobs.get(match[1], api=True) if match else None
@@ -1026,7 +1202,8 @@ class VideoAPI:
             else:
                 allowed = {"prompt", "model", "size", "seconds", "references", *KEYFRAMES, *RENDER_OPTIONS}
                 if h3_v2:
-                    allowed.update({"h3_model", "h3_resolution", "h3_ratio", "h3_response_format"})
+                    allowed.update({"h3_model", "h3_resolution", "h3_ratio", "h3_response_format",
+                                    "h3_input_image_count", "h3_input_seconds"})
                 unknown = (data.keys() - allowed) | (files.keys() - KEYFRAMES.keys())
                 if unknown:
                     field = min(unknown)
@@ -1130,7 +1307,8 @@ class VideoAPI:
                                                           owned_uploads=uploads, extension=extension,
                                                           h3_v2_metadata={field: data[field] for field in (
                                                               "h3_model", "h3_resolution", "h3_ratio", "h3_response_format",
-                                                          ) if h3_v2})
+                                                              "h3_input_image_count", "h3_input_seconds",
+                                                          ) if h3_v2 and field in data})
             if status != 202:
                 code = "queue_full" if status == 429 else "submission_failed"
                 with self.lock:

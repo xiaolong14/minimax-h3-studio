@@ -2,6 +2,8 @@
 
 ## Tela × MiniMax H3
 
+2026-12-16，海螺 V1 `/v1/video_generation` 与 V2 `/v2/video_generation` 按官方逐模型能力重写校验。V1 九个模型分别声明模式、分辨率与时长：01 系列固定 720P、6 秒（`T2V-01*` 只文生，`I2V-01*` 只首帧，`S2V-01` 只收 `subject_reference`）；`MiniMax-Hailuo-2.3` 文生与首帧、768P/1080P、6 或 10 秒；`2.3-Fast` 只首帧图生；`MiniMax-Hailuo-02` 额外支持 512P 且是唯一支持首尾帧的模型（首尾帧不能用 512P）；1080P 只允许 6 秒。查询成功补 `video_width`/`video_height`，`loading` 映射为 `Preparing`，`retrieve` 同时接受带前缀与裸任务号。V2 按官方 content 规则：首尾帧与参考素材互斥，无 `role` 图片不超过两张按首尾帧补位、超过两张自动改全能参考，文生必须给具体 `ratio`，首尾帧 `ratio` 恒为 `adaptive`，Lite 多参考必须显式 `ratio`，Max 最小时长 5 秒，`extra.prompt_expansion_mode` 校验取值；成片地址改为免鉴权签名绝对地址，查询补 `task.usage` 的 `output_seconds`、`input_image_count`、`input_seconds`。按 New API 上游契约核对（V1 需 `base_resp.status_code=0` + `task_id` + `file_id` + 实际分辨率，V2 `content.url` 会被无鉴权下载）。本地 34 项定向脚本测试通过；New API 真实调用与 GPU 成片仍需部署后验收。
+
 2026-12-11，项目以 MIT 许可证开源发布到 GitHub：https://github.com/xiaolong14/minimax-h3-studio ，默认分支 `main`，公开仓库。发布前隐去 memory-bank 中的实例 ID、SSH 端口和实例域名，`.gitignore` 排除 `._tela_inspect*` 与未入库的 Logo 设计稿；README 改为项目介绍并补充次元创作来源（basketikun/infinite-canvas，MIT）与第三方声明。
 
 2026-12-08，已将开源无限画布 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas)（MIT，约 10.8k Star）浅克隆到 `代码/infinite-canvas/`，随后作为次元创作的二次开发副本并入主仓库跟踪（当前跟踪 910 个文件，不再保留独立 `.git` 历史）。本机 Node 22.23.2 + pnpm 12.6.0 下 `pnpm install --frozen-lockfile` 成功，`pnpm dev` 启动于 `http://127.0.0.1:17371`，数据目录为 `~/.infinite-canvas/workspace`。浏览器验证主页标题「无限画布 · 本地工作台」，侧栏、创作面板、画布入口和主题切换均正常渲染；控制台仅一条外部提示词源 502，不影响使用。首次启动曾报通用启动错误，原样重试后恢复正常。
