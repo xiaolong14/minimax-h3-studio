@@ -160,7 +160,7 @@ Studio 当前有三套创建入口，路径、协议字段和素材限制不同�
 | 协议 | 创建与查询 | 素材与主要限制 |
 |---|---|---|
 | **H3 V2 原生多模态** | `POST /v2/video_generation`；`GET /v2/query/video_generation/{task_id}` | `content` 用 `text` 加 `image_url`、`video_url`、`audio_url` 表达；首帧、尾帧用 `role=first_frame`、`last_frame`（各一张），多模态参考用 `reference_image`、`reference_video`、`reference_audio`。首尾帧与参考素材不能混用；参考图最多 9 张，参考视频和参考音频在不指定 `extensions.size` 时各最多 3 个。无 `role` 的图片不超过两张时按首帧、尾帧顺序补位，超过两张自动改为全部参考图。模型按官方档位校验：`MiniMax-H3` 支持 480P/768P/2K、4–15 秒；`MiniMax-H3-Highspeed`、`MiniMax-H3-Lite`、`MiniMax-H3-Max` 支持 480P/768P，其中 Max 最小时长 5 秒，Lite 的多参考必须显式指定 `ratio`。文生视频必须给具体 `ratio`，首尾帧的 `ratio` 恒为 `adaptive`。素材可先经 `POST /v1/files/upload` 上传，再用 `mm_file://<file_id>` 引用。Tela 参数放在 `extensions`。 |
-| **海螺原生 `/v1`** | `POST /v1/video_generation`；`GET /v1/query/video_generation?task_id=...`；`GET /v1/files/retrieve?file_id=...` | 九个官方模型按各自能力校验，不共用一套参数：`T2V-01`、`T2V-01-Director` 只作文生（720P、6 秒）；`I2V-01`、`I2V-01-Director`、`I2V-01-live` 只收首帧（720P、6 秒）；`S2V-01` 只收 `subject_reference` 主体参考；`MiniMax-Hailuo-2.3` 支持文生与首帧（768P/1080P、6 或 10 秒，无尾帧）；`MiniMax-Hailuo-2.3-Fast` 只支持首帧图生；`MiniMax-Hailuo-02` 是唯一支持首尾帧的模型，也是唯一支持 512P 的模型（首尾帧不能用 512P）。1080P 只支持 6 秒。查询成功时返回 `file_id` 与实际 `video_width`、`video_height`。业务错误通过 HTTP 200 响应中的 `base_resp.status_code` 返回。 |
+| **海螺原生 `/v1`** | `POST /v1/video_generation`；`GET /v1/query/video_generation?task_id=...`；`GET /v1/files/retrieve?file_id=...` | 九个官方模型按各自能力校验，不共用一套参数：`T2V-01`、`T2V-01-Director` 只作文生（720P、6 秒）；`I2V-01`、`I2V-01-Director`、`I2V-01-live` 只收首帧（720P、6 秒）；`S2V-01` 只收 `subject_reference` 主体参考；`MiniMax-Hailuo-2.3` 支持文生与首帧（768P/1080P、6 或 10 秒，无尾帧）；`MiniMax-Hailuo-2.3-Fast` 只支持首帧图生；`MiniMax-Hailuo-02` 是唯一支持首尾帧的模型，也是唯一支持 512P 的模型（首尾帧不能用 512P）。1080P 只支持 6 秒。查询成功时返回 `file_id` 与按请求档位对应的规范 `video_width`、`video_height`（512P 910×512、720P 1280×720、768P 1366×768、1080P 1920×1080）；本地推理与成片尺寸仍按 32 对齐（如 512P 864×480、1080P 1920×1088），查询用规范宽高是因为 New API 按宽高字符串里的分辨率数字反推结算档位。业务错误通过 HTTP 200 响应中的 `base_resp.status_code` 返回。 |
 | **OpenAI / Sora** | `POST /v1/videos`，另有查询、取消、编辑、重混和续片接口 | 使用 `prompt`、`size`、`seconds`、`input_reference`、`last_frame`、`references` 等字段，详见下方说明。 |
 
 三套接口共用 Studio 的 SQLite 任务队列、素材目录和作品库。**网页的 9 图 / 16 视频 / 4 音频上限不能直接套用到所有原生协议**，以对应协议和实际请求校验为准。
@@ -175,6 +175,7 @@ Studio 可以作为 New API 的海螺渠道上游，供其他调用方使用。
 - V1 模型直接填官方九个 ID。H3 系列走 `/v2`，New API 目前只识别 `MiniMax-H3` 与 `MiniMax-H3-Max`；`Highspeed`、`Lite` 会被当作 V1 路由，不要在这条链路里使用。
 - New API 在 V1 任务完成后会再请求 `GET /v1/files/retrieve`，V2 则直接下载 `task.content.url`。两者都是免鉴权签名地址，需要按下文设置 `TELA_PUBLIC_BASE_URL`，否则地址可能拼成内网或平台改写后的 Host。
 - V2 的用量按查询返回的 `task.resolution`、`task.usage.output_seconds`、`task.usage.input_image_count`、`task.usage.input_seconds` 结算，Studio 已按这四个字段返回。
+- V1 的结算档位由查询返回的 `video_width`、`video_height` 反推，Studio 已按请求分辨率档位返回规范宽高，512P 与 1080P 不会被本地 32 对齐尺寸误判为 720P。
 - `callback_url` 在两套协议里都未实现，调用方需轮询查询接口。
 
 

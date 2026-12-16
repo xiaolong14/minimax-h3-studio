@@ -93,6 +93,9 @@ HAILUO_NATIVE_MODELS = {
 }
 # 官方分辨率档位换算成本地可推理尺寸：宽度向上对齐 32 的倍数。
 HAILUO_NATIVE_SIZES = {"512P": "864x480", "720P": "1280x704", "768P": "1376x768", "1080P": "1920x1088"}
+# 查询响应的 video_width/video_height 按档位返回规范宽高：New API 以宽高字符串包含的
+# 分辨率数字反推结算档位，本地 32 对齐后的 512P/1080P 会被反推成 720P。
+HAILUO_NATIVE_VIDEO_SIZES = {"512P": (910, 512), "720P": (1280, 720), "768P": (1366, 768), "1080P": (1920, 1080)}
 HAILUO_NATIVE_PATHS = {
     "/v1/video_generation", "/v1/query/video_generation", "/v1/files/retrieve", "/v1/files/upload",
 }
@@ -942,7 +945,7 @@ class VideoAPI:
             raise
 
     def query_native(self, query):
-        """海螺原生任务查询：返回官方状态名，成功时带成片 file_id 与实际分辨率。"""
+        """海螺原生任务查询：返回官方状态名，成功时带成片 file_id 与请求档位对应的规范宽高。"""
         task_id = (query.get("task_id") or [""])[0]
         match = re.fullmatch(r"(?:video_)?([0-9a-f]{32})", task_id)
         job = self.jobs.get(match[1], api=True) if match else None
@@ -955,9 +958,12 @@ class VideoAPI:
                    "base_resp": {"status_code": 0, "status_msg": "success"}}
         if status == "Success":
             payload["file_id"] = f"file-{job.job_id}"
-            # 海螺查询接口成功时返回实际分辨率，接入方（例如 New API）按它结算。
-            width, height = job.video["size"].split("x")
-            payload["video_width"], payload["video_height"] = int(width), int(height)
+            # 接入方（例如 New API）用宽高反推结算档位，按请求的分辨率档位返回规范宽高。
+            size = HAILUO_NATIVE_VIDEO_SIZES.get(job.request.get("h3_resolution"))
+            if size is None:
+                width, height = job.video["size"].split("x")
+                size = (int(width), int(height))
+            payload["video_width"], payload["video_height"] = size
         elif status == "Fail":
             payload["base_resp"] = {"status_code": 2013, "status_msg": job.error or "视频生成失败。"}
         self.handler.send_json(200, payload)
