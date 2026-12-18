@@ -22,6 +22,7 @@ MimaxH3-Studio/
 │   ├── doctor.sh             # 启动环境自检
 │   ├── applog.py             # 控制台与文件双写日志
 │   ├── preflight.py          # 运行环境只读自检
+│   ├── inference_profiles.py # 社区武戏档位组合与默认参数
 │   ├── server.py
 │   ├── index.html
 │   ├── studio.css
@@ -34,7 +35,10 @@ MimaxH3-Studio/
 ├── 文档/
 │   ├── AutoDL部署.md
 │   ├── DSW部署.md
-│   └── 仙宫云部署.md
+│   ├── 仙宫云部署.md
+│   ├── 武戏与连续视频优化方案.md
+│   ├── 武戏社区模型下载指南.md   # 社区武戏档位权重清单与下载校验
+│   └── H3分镜提示词与画质增强研究.md
 ├── 脚本/
 │   └── package-update.ps1    # 生成轻量代码更新包
 └── 素材/
@@ -107,10 +111,9 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 
 | 选项 | 使用方式 |
 |---|---|
-| 自动（默认） | Tela 按显卡与可用显存规划 |
+| 自动（默认） | Tela 按当前显卡和可用显存规划，可能常驻更多权重 |
 | 6GB | 最低预算，更多权重通过主机内存搬运 |
 | 8GB / 12GB / 16GB | 提高预算可让更多权重常驻 GPU，实际占用和耗时以实测为准 |
-| 自动 | 交给 Tela 按当前显卡和可用显存规划，可能常驻更多权重 |
 
 低显存预算传给 `tela serve --vram-budget ...`。它依靠分块驻留、锁页主机内存和按阶段换入/换出，不会把约 19.5 GiB 的 INT8 权重文件变小。官方在 RTX 4090 上用 6GB 预算演示了约 3～5 秒的 Ref2VA 案例，报告峰值约 5.4～6.0 GiB；这不是当前 A10 的实测，也不代表任意模式、720P、15 秒都能保持该峰值。[官方案例](https://github.com/sfumato-ai/tela/tree/v0.4.3#1--character-swap-from-21-gb-down-to-6-gb-vram-ref2va) · [内存流式加载机制](https://github.com/sfumato-ai/tela/blob/v0.4.3/docs/tricks.md#1-memory-pcie-vmm--streaming-16-tricks)
 
@@ -142,8 +145,8 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 | 设置 | 实际作用 |
 | --- | --- |
 | 主模型 `checkpoint` | H3 的主体权重负责生成视频和声音。文生可以选 FL2VA 或 Ref2VA，首尾帧使用 FL2VA，多参考使用 Ref2VA。随项目准备的两套主权重均为 INT8。 |
-| 推理方案 `inference` | 一套预设由适配权重、采样器、步数与噪声调度等设置组成。Pika H3 Flex 默认 6 步（LCM 和 Tela 官方固定噪声表），AnyFlow 2.0 默认 4 步（Euler），原版 H3 使用无 LoRA 的 32 步 Euler 配置。FL2VA 文生与首尾帧使用官方 t2va preset，Ref2VA 使用官方 ref2va preset；多参考 Pika 使用官方 default preset。默认设置交给 preset，服务启动参数不重复覆盖。 |
-| 适配权重 `lora` 与强度 `lora_strength` | LoRA 叠加在与之匹配的主模型上。这里的 Pika 和 AnyFlow LoRA 为少步生成训练，选择方案会加载对应文件。默认强度是 1.0，减弱会减少适配权重的作用。 |
+| 推理方案 `inference` | 分「文戏快速」和「武戏」两组，见下表。皮卡文戏快速和 AnyFlow 2.0 用官方 LoRA 和 Tela 官方 preset；原版 H3 使用无 LoRA 的 32 步 Euler 配置；社区武戏档位按作者推荐配比堆叠多个 LoRA，默认 Euler 25 步、CFG 1.0、shift 12/3。默认设置交给 preset，服务启动参数不重复覆盖。 |
+| 适配权重 `lora` 与强度 `lora_strength` | LoRA 叠加在与之匹配的主模型上。皮卡和 AnyFlow LoRA 为少步生成训练，选择方案会加载对应文件；社区档位同时加载多个 LoRA，在加载时融合（fold），不占额外显存。默认强度 1.0；原版 H3 不加载 LoRA；社区档位里 `lora_strength` 是整组倍率，默认 1，整组总权重上限 1.65。 |
 | 采样步数 `steps` | H3 反复更新潜变量的次数。留空沿用方案调度。Pika 显式填写 6 步时仍沿用官方固定噪声表，其他自定义步数按方案参数计算。不同方案的步数不能直接比较生成质量。 |
 | 采样器 `sampler` 与引导 `cfg` | 采样器决定每步如何更新。CFG 越高通常越强调文字条件，也可能让结果变得不自然。使用分窗时 Tela 限制 CFG 不超过 1。 |
 | 调度 `shift` 与 `knots` | `shift` 分别调整视频与音频的噪声调度，例如 `12/3`。`knots` 直接指定递减的视频噪声表，以 0 结尾。三个数对应两步，和显式步数须一致。 |
@@ -151,7 +154,19 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 | 视频 VAE 解码 `vae_video_dec` | 把采样后的潜变量还原成画面。可选 INT8、INT8:BF16、INT4。INT4 依赖 SM 86/89。 |
 | 成片压缩 `crf` 与 `pix_fmt` | H.264 的 CRF 为 0–51，越小压缩损失越少。4:2:0 播放兼容性更好，4:4:4 保留更多颜色细节。这两项按单次生成应用，不会重启推理服务。 |
 
-例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [Tela v0.5.8 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md)
+| 分组 | 推理方案 | `inference` | 底座 | 默认采样 | 自动补的触发词 |
+| --- | --- | --- | --- | --- | --- |
+| 文戏快速 | 皮卡文戏快速（6 步） | `pika` | 剪枝 FL2VA / Ref2VA + Pika LoRA | LCM 6 步、CFG 1.0（官方 preset / 固定噪声表） | — |
+| 文戏快速 | AnyFlow 2.0（4 步） | `anyflow` | 剪枝 FL2VA / Ref2VA + AnyFlow LoRA | Euler 4 步、CFG 1.0、shift 12/3（官方 preset） | — |
+| 武戏 | 原版 H3（32 步，无 LoRA） | `base` | 剪枝 FL2VA / Ref2VA | Euler 32 步、CFG 4.5、shift 6/3 | — |
+| 武戏 | 功夫 V7 组合（25 步） | `wushu` | 全量 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3 | `wushu_action` |
+| 武戏 | 打斗 V2 组合（25 步） | `combat` | 剪枝 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3 | `prfight2` |
+| 武戏 | 写实人像（25 步） | `realism` | 剪枝 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3 | `r34l1sm` |
+| 武戏 | 运镜强化（25 步） | `camera` | 剪枝 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3 | `camera motion` |
+
+社区武戏档位需要手动下载社区权重（社区 LoRA 与功夫 V7 用的 2 个全量 34 GB 主干），不下载不影响文戏快速档和原版 H3；缺权重时提交前会拦下并列出缺少的文件。触发词只在真正发给 Tela 的请求里补到提示词开头，作品配方和标题保留原文。每个组合的 LoRA 配比、完整的 9 个文件清单、下载与校验命令见 [武戏社区模型下载指南](文档/武戏社区模型下载指南.md)。
+
+例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。武戏可以先用「打斗 V2 组合」试（只需几百 MB 的 LoRA），要更完整的动作表现再按指南准备「功夫 V7 组合」。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [武戏社区模型下载指南](文档/武戏社区模型下载指南.md) · [Tela v0.5.8 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md)
 
 ## 视频 API 与协议
 
@@ -281,7 +296,7 @@ PY
 - `size` 用 `宽x高`，接受正偶数宽高。默认 `864x480`，也可传 `768x768`、`1280x720`、`1920x1080` 等。推理宽高向上对齐到 32 的倍数，对齐后像素总数最多 2,088,960，成片使用请求尺寸。
 - `input_reference` 和 `last_frame` 可直接在表单上传图片，也可传 `{"file_id":"file-..."}` 或 `{"image_url":"..."}`。图片 URL 支持公网链接和 Base64 data URL。单个上传文件限 20 MiB。`references` 使用 `POST /v1/files` 或 Studio 页面上传得到的文件 ID，multipart 可将数组写成 JSON 字符串。OpenAI Python SDK 2.31 可以把首帧文件直接传给 `input_reference`，对象和扩展字段通过 `extra_body` 或 JSON 请求发送。
 - 可选 `vram_budget=auto/6gb/8gb/12gb/16gb`、`audio=generate/forced/none`、`seed` 和 `spark`。省略 `vram_budget` 时按显卡自动规划。文生或图生用 `source_audio` 引用音频文件 ID。多参考将外部音频和视觉素材一起放进 `references`。如需指定成片音轨，填写 `audio=forced` 和对应的 `source_audio` 文件 ID。两处填写同一文件只计一次。
-- 旧请求可用 `quality=default/high/anyflow`，分别选择 Pika 6 步、Pika 8 步、AnyFlow 4 步。独立配置使用上表字段，`inference=pika/anyflow/base`，`checkpoint=auto/fl2va/ref2va`。默认配置使用 Tela 官方 preset；只在明确覆盖采样参数时展开对应的 preset 配置，例如 `inference=anyflow`、`steps=6` 与 `vae_video_dec=int8:bf16`。
+- 旧请求可用 `quality=default/high/anyflow`，分别选择皮卡 6 步、皮卡 8 步、AnyFlow 4 步；`quality` 也接受社区档位名 `wushu/combat/realism/camera`。独立配置使用上表字段，`inference=pika/anyflow/base/wushu/combat/realism/camera`，`checkpoint=auto/fl2va/ref2va`。社区档位默认 Euler 25 步、CFG 1.0、shift 12/3，提交时自动把触发词补到提示词开头；`lora_strength` 作为整组倍率，整组总权重上限 1.65。默认配置使用 Tela 官方 preset；只在明确覆盖采样参数时展开对应的 preset 配置，例如 `inference=anyflow`、`steps=6` 与 `vae_video_dec=int8:bf16`。
 - 状态为 `queued`、`in_progress`、`completed`、`failed`，`progress` 是 0–100 的阶段值。运行中的取消会停止当前 Tela 推理进程，下一任务按需重新加载模型。取消排队任务立即释放名额。
 - 页面和 API 共用一个 FIFO 队列，单 GPU 同时执行一个任务。默认最多 **1,000 个未完成任务**，包括执行中的任务，可通过 `TELA_MAX_PENDING_JOBS` 调至 1–100,000。队列满返回 429 和 `queue_full`，上传处理繁忙返回 429 和 `ingest_busy`。同一逻辑提交重试时复用 `Idempotency-Key`，更改参数时换新键。
 - DSW 队列库、素材和输出存于 `/tmp/tela-h3-runtime/`。临时盘仍在时，排队记录可跨服务重启恢复，执行中断标记为 `server_restarted`。调用方按视频 ID 轮询，实例临时盘清空后记录和视频会一并消失。
@@ -291,9 +306,9 @@ PY
 ## 代码与参考
 
 - `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载，`doctor.sh` 检查 Python、Tela、GPU 以及次元创作需要的 Node、pnpm 和构建产物。
-- `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。
+- `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。`inference_profiles.py` 集中定义社区武戏档位的权重组合、默认采样参数和触发词。
 - 文生和图生使用 FL2VA，多参考使用 Ref2VA，切换主模型时会重新加载。
-- 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用。CRF 和像素格式作为单次生成参数传递，不触发推理服务重启。多参考 Pika 与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA Pika 使用官方 LoRA 和固定噪声表。保存的作品可复用其推理、解码和成片设置。
+- 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用。CRF 和像素格式作为单次生成参数传递，不触发推理服务重启。多参考皮卡与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA 皮卡使用官方 LoRA 和固定噪声表。社区武戏档位不走 preset，按 `inference_profiles.py` 组合主模型和多个 `--lora 文件:强度:fold` 启动参数；缺社区权重时自检和提交前都会提示。保存的作品可复用其推理、解码和成片设置。
 
 [Tela v0.5.8](https://github.com/sfumato-ai/tela/releases/tag/v0.5.8) · [Tela 使用文档](https://github.com/sfumato-ai/tela/blob/v0.5.8/docs/cli.md) · [AnyFlow 2.0 适配器](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) · [ModelScope H3 权重](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) · [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex)
 
@@ -306,3 +321,4 @@ PY
 - `代码/infinite-canvas/`：次元创作，基于 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas) 二次开发，遵循上游 MIT 许可证，保留原作者版权声明与页面标识。
 - `代码/vendor/`：Bootstrap 5.3.3 与 Bootstrap Icons 1.11.3，遵循各自 MIT 许可证。
 - Tela 预编译包与 H3 模型权重不随本仓库分发，按部署文档从官方渠道下载。
+- 社区武戏权重不随本仓库分发，按 [武戏社区模型下载指南](文档/武戏社区模型下载指南.md) 手动下载：`Jojocodex/wushu-action-v7-minimax-h3-fl2va-ref2va-lora`、`JOKER141/MiniMax-H3-Combat-Base-V2`、`JOKER141/MiniMax-H3-General-Motion-Continuity-Repair`、`fal/MiniMax-H3-Realism-People-LoRA` 遵循 MiniMax H3 社区许可证；`Jojocodex/minimax-h3-spatial-physics-lora`、`Jojocodex/minimax-h3-Camera-Motion-lora` 遵循 Apache-2.0。

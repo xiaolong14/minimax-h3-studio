@@ -28,6 +28,13 @@ from zipfile import ZipFile
 
 import applog
 import preflight
+from inference_profiles import (
+    COMMUNITY_PROFILES,
+    COMMUNITY_SAMPLING,
+    MAX_COMMUNITY_LORA_STRENGTH,
+    community_stack,
+    community_total_strength,
+)
 from video_jobs import FINISHED_JOB_STATES, RenderJob, VideoJobs
 from video_api import (
     ASSET_SUFFIXES as ALLOWED_EXTENSIONS,
@@ -211,6 +218,8 @@ if not 1 <= MAX_PENDING_JOBS <= 100_000:
     raise RuntimeError("TELA_MAX_PENDING_JOBS 必须在 1 至 100000 之间。")
 ALLOWED_FRAME_COUNTS = {73, 124, 209, 243, 362}
 PIKA_STEPS = {"default": 6, "high": 8, "anyflow": 4, "base": 32}
+# quality 字段也接受社区档位名，步数默认 25。
+QUALITY_CHOICES = {*PIKA_STEPS, *COMMUNITY_PROFILES}
 # Pika H3 Flex 的默认六步使用 Tela 官方 default 预设中的固定 sigma 表。
 # FL2VA 没有单独随包提供 preset，因此启动 FL2VA 服务时复用这张官方表。
 PIKA_DEFAULT_KNOTS = "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0"
@@ -377,7 +386,7 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
     if not options:
         return {}
     choices = {
-        "inference": {"pika", "anyflow", "base"},
+        "inference": {"pika", "anyflow", "base", *COMMUNITY_PROFILES},
         "checkpoint": {"auto", *CHECKPOINT_MODES},
         "sampler": SAMPLERS,
         "vae_video_enc": {"int8", "fp16"},
@@ -399,6 +408,16 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
     for field in ("cfg", "lora_strength"):
         if field in options:
             options[field] = inference_number(options[field], field, minimum=0 if field == "cfg" else None)
+    if options["inference"] in COMMUNITY_PROFILES and "lora_strength" in options:
+        if options["lora_strength"] < 0:
+            raise ValueError("lora_strength 不能小于 0。")
+        base_total = community_total_strength(options["inference"], 1.0)
+        total = community_total_strength(options["inference"], options["lora_strength"])
+        if total > MAX_COMMUNITY_LORA_STRENGTH:
+            raise ValueError(
+                f"lora_strength 过高：该档位默认总权重 {base_total:g}，倍率 {options['lora_strength']:g} "
+                f"后为 {total:g}，不能超过 {MAX_COMMUNITY_LORA_STRENGTH:g}。"
+            )
     if "shift" in options:
         shift = options["shift"].split("/") if isinstance(options["shift"], str) else []
         if len(shift) != 2:
@@ -422,10 +441,16 @@ def inference_steps(options: dict, quality: str) -> int:
     if "knots" in options:
         return options["knots"].count(",")
     profile = options.get("inference", inference_profile_for_quality(quality))
-    return options.get("steps", {"pika": 8 if quality == "high" else 6, "anyflow": 4, "base": 32}[profile])
+    if "steps" in options:
+        return options["steps"]
+    if profile in COMMUNITY_PROFILES:
+        return COMMUNITY_SAMPLING["steps"]
+    return {"pika": 8 if quality == "high" else 6, "anyflow": 4, "base": 32}[profile]
 
 
 def inference_profile_for_quality(quality: str) -> str:
+    if quality in COMMUNITY_PROFILES:
+        return quality
     return {"anyflow": "anyflow", "base": "base"}.get(quality, "pika")
 
 
@@ -456,14 +481,28 @@ def request_preset(mode: str, profile: str, options: dict, quality: str) -> str 
     return None
 
 
+def format_lora_strength(value: float) -> str:
+    return f"{value:.4f}".rstrip("0").rstrip(".") or "0"
+
+
+def with_trigger(prompt: str, trigger: str) -> str:
+    """社区 LoRA 要求触发词位于提示词开头；已经有时不重复补。"""
+    if not trigger or prompt.lstrip().lower().startswith(trigger.lower()):
+        return prompt
+    return f"{trigger}, {prompt.lstrip()}"
+
+
 def tela_model_args(mode: str, options: dict, quality: str, preset: str | None = None) -> tuple[str, ...]:
     model_mode = CHECKPOINT_MODES.get(options.get("checkpoint"), mode)
     config = MODE_CONFIG[model_mode]
     profile = options.get("inference", inference_profile_for_quality(quality))
+    stack = community_stack(profile, model_mode)
+    # 功夫 V7 要求全量主模型，其余档位沿用剪枝主模型。
+    checkpoint = (stack["checkpoint"] if stack else None) or config["checkpoint"]
     # preset 是 /render 的请求级配置。使用官方 preset 时，serve 不传
     # LoRA、采样器、CFG、shift 或步数，避免常驻值改变预设的音画调度。
     args = [
-        "--checkpoint", config["checkpoint"],
+        "--checkpoint", checkpoint,
         "--quant", "dit=int8",
         "--quant", f"vae-video-dec={options.get('vae_video_dec', 'int8')}",
     ]
@@ -492,6 +531,15 @@ def tela_model_args(mode: str, options: dict, quality: str, preset: str | None =
                 args.extend(("--knots", options["knots"]))
             else:
                 args.extend(("--steps", str(inference_steps(options, quality))))
+        elif stack is not None:
+            # 社区档位：按模型卡片堆叠 LoRA，加载时融合（fold）；lora_strength 作为整组倍率。
+            multiplier = options.get("lora_strength", 1.0)
+            for name, weight in stack["loras"]:
+                args.extend(("--lora", f"{name}:{format_lora_strength(weight * multiplier)}:fold"))
+            if "knots" in options:
+                args.extend(("--knots", options["knots"]))
+            else:
+                args.extend(("--steps", str(inference_steps(options, quality))))
         else:
             # 原版 H3 使用无 LoRA 的 32 步 Euler 配置。
             if "knots" in options:
@@ -504,7 +552,7 @@ def tela_model_args(mode: str, options: dict, quality: str, preset: str | None =
     defaults = {
         "anyflow": {"sampler": "euler", "cfg": 1.0, "shift": "12/3"},
         "base": {"sampler": "euler", "cfg": 4.5, "shift": "6/3"},
-    }.get(profile, {})
+    }.get(profile, COMMUNITY_SAMPLING if profile in COMMUNITY_PROFILES else {})
     for field in (("sampler", "cfg", "shift") if preset is None else ()):
         value = options.get(field)
         if value is None and preset is None:
@@ -771,6 +819,10 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     audio_bundle.unlink(missing_ok=True)
                     manager.encode_audio_refs(job, audio_refs, audio_bundle)
                     payload["options"] = [*payload.get("options", []), f"refmod={audio_bundle.as_posix()}"]
+            # 社区 LoRA 要求触发词位于提示词开头；只在真正发给 Tela 的副本里补，配方和标题保持原文。
+            stack = community_stack(profile, checkpoint_mode)
+            if stack and stack["trigger"]:
+                payload = {**payload, "prompt": with_trigger(payload["prompt"], stack["trigger"])}
             manager.ensure_mode(mode, spark, vram_budget, job)
             with JOBS_LOCK:
                 job.check_cancellation()
@@ -1423,12 +1475,12 @@ class TelaPageHandler(BaseHTTPRequestHandler):
         if not isinstance(spark, bool):
             raise ValueError("Spark 开关参数无效。")
         quality = data.get("quality", "default")
-        if not isinstance(quality, str) or quality not in PIKA_STEPS:
-            raise ValueError("quality 须为 default（Pika 6 步）、high（Pika 8 步）、anyflow（AnyFlow 官方预设）或 base（原版 H3 32 步）。")
+        if not isinstance(quality, str) or quality not in QUALITY_CHOICES:
+            raise ValueError("quality 须为 default（Pika 6 步）、high（Pika 8 步）、anyflow（AnyFlow 官方预设）、base（原版 H3 32 步），或社区档位名 wushu、combat、realism、camera。")
         inference_options = read_inference_options(data, mode, quality)
         profile = inference_options.get("inference", inference_profile_for_quality(quality))
         # 生成前先核对依赖：缺东西当场说清楚，不让用户排到队尾才发现白等。
-        blockers = preflight.blockers_for(mode, profile)
+        blockers = preflight.blockers_for(mode, profile, inference_options.get("checkpoint", "auto"))
         if blockers:
             primary = next((item for item in blockers if item["level"] == "error"), blockers[0])
             LOG.warn("提交被依赖检查拦下", mode=mode, profile=profile,

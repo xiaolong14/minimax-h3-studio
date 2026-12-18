@@ -282,14 +282,22 @@
                 <span class="option-label">推理</span>
                 <div class="dropdown ui-select" data-ui-select="quality">
                   <button class="ui-select-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">
-                    <span class="ui-select-value">Pika H3 Flex</span>
+                    <span class="ui-select-value">皮卡文戏快速（6 步）</span>
                     <i class="bi bi-chevron-down"></i>
                   </button>
                   <ul class="dropdown-menu ui-select-menu"></ul>
                   <select id="quality" class="native-select" tabindex="-1" aria-label="推理方案">
-                    <option value="default" selected>Pika H3 Flex</option>
-                    <option value="anyflow">AnyFlow 2.0</option>
-                    <option value="base">原版 H3</option>
+                    <optgroup label="文戏快速">
+                      <option value="default" selected>皮卡文戏快速（6 步）</option>
+                      <option value="anyflow">AnyFlow 2.0（4 步）</option>
+                    </optgroup>
+                    <optgroup label="武戏">
+                      <option value="base">原版 H3（32 步，无 LoRA）</option>
+                      <option value="wushu">功夫 V7 组合（25 步）</option>
+                      <option value="combat">打斗 V2 组合（25 步）</option>
+                      <option value="realism">写实人像（25 步）</option>
+                      <option value="camera">运镜强化（25 步）</option>
+                    </optgroup>
                   </select>
                 </div>
               </div>
@@ -399,7 +407,7 @@
                   </div>
                   <div class="adv-field">
                     <label for="lora_strength">LoRA 强度</label>
-                    <input id="lora_strength" data-h3-option title="决定适配权重对主模型的影响。" type="number" step="any" placeholder="默认 1">
+                    <input id="lora_strength" data-h3-option title="决定适配权重对主模型的影响；社区档位里是整组 LoRA 的倍率。" type="number" step="any" placeholder="默认 1">
                   </div>
                   <div class="adv-field">
                     <label for="vae_video_enc">视频 VAE 编码</label>
@@ -425,8 +433,9 @@
               </details>
               <details class="adv-inference">
                 <summary>LoRA 和预设说明</summary>
-                <p class="adv-help">LoRA 是叠加到 H3 主模型上的适配权重。Pika 和 AnyFlow 各带一套适配权重，用较少步数生成。原版 H3 直接用主模型。</p>
-                <p class="adv-help">预设组合了适配权重、采样器与默认步数。可以单独覆盖步数和 VAE 精度。首尾帧用 FL2VA，多参考用 Ref2VA。</p>
+                <p class="adv-help">LoRA 是叠加到 H3 主模型上的适配权重。文戏快速档用较少的步数出片：皮卡文戏快速（6 步）适合日常文戏，AnyFlow 2.0（4 步）更快。原版 H3（32 步）不加载 LoRA。</p>
+                <p class="adv-help">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时会自动把触发词补到提示词开头。社区权重需要按《武戏社区模型下载指南》手动下载，缺少时会在提交前提示。</p>
+                <p class="adv-help">预设组合了适配权重、采样器与默认步数。可以单独覆盖步数和 VAE 精度。LoRA 强度在原版 H3 下不生效；社区档位里它表示整组 LoRA 的倍率。首尾帧用 FL2VA，多参考用 Ref2VA。</p>
               </details>
               <div class="adv-audio" id="sourceAudioArea">
                 <button class="attach-btn" type="button" data-attach="sourceAudio"><i class="bi bi-music-note-beamed"></i>输入音频</button>

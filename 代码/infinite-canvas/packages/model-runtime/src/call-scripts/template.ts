@@ -19,7 +19,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {boolean} params.options.watermark 是否添加水印",
         "@param {Array<{kind:string,name?:string}>|undefined} params.options.referenceOrder 跨图片、视频和音频的原始顺序，每种素材依次对应独立的链接数组",
         "@param {string|undefined} params.options.h3Quality H3 Studio 旧档位：anyflow 四步、default 六步、high 八步",
-        "@param {string|undefined} params.options.h3Inference H3 Studio 推理方案：pika、anyflow、base",
+        "@param {string|undefined} params.options.h3Inference H3 Studio 推理方案：pika、anyflow、base，以及社区武戏档位 wushu、combat、realism、camera",
         "@param {string|undefined} params.options.h3Checkpoint H3 Studio 主模型：auto、fl2va、ref2va",
         "@param {string|undefined} params.options.h3Steps H3 Studio 采样步数",
         "@param {string|undefined} params.options.h3Sampler H3 Studio 采样器",

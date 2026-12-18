@@ -34,7 +34,11 @@
   var MAX_PIXELS = 1920 * 1088;
   var MAX_UPLOAD = 20 * 1024 * 1024;
   var UI_SELECTS = ['size', 'duration', 'quality', 'vramBudget', 'audio', 'libraryMode', 'libraryOrder'];
-  var INFERENCE_NAMES = { default: 'Pika H3 Flex', pika: 'Pika H3 Flex', anyflow: 'AnyFlow 2.0', base: '原版 H3' };
+  var INFERENCE_NAMES = {
+    default: '皮卡文戏快速', pika: '皮卡文戏快速', anyflow: 'AnyFlow 2.0', base: '原版 H3',
+    wushu: '功夫 V7 组合', combat: '打斗 V2 组合', realism: '写实人像', camera: '运镜强化'
+  };
+  var COMMUNITY_PROFILES = { wushu: 1, combat: 1, realism: 1, camera: 1 };
 
   /* ---------------- 工具 ---------------- */
   function $(id) { return document.getElementById(id); }
@@ -565,8 +569,14 @@
       option.disabled = Boolean(option.value) && state.mode !== 'text' && option.value !== supported;
     });
     if (checkpoint.selectedOptions[0] && checkpoint.selectedOptions[0].disabled) checkpoint.value = '';
-    $('steps').placeholder = { default: '默认 6', anyflow: '默认 4', base: '默认 32' }[profile];
-    $('lora_strength').disabled = profile === 'base';
+    $('steps').placeholder = { default: '默认 6', anyflow: '默认 4', base: '默认 32' }[profile] ||
+      (COMMUNITY_PROFILES[profile] ? '默认 25' : '方案默认');
+    var loraStrength = $('lora_strength');
+    loraStrength.disabled = profile === 'base';
+    loraStrength.placeholder = COMMUNITY_PROFILES[profile] ? '组合倍率 1' : '默认 1';
+    loraStrength.title = COMMUNITY_PROFILES[profile]
+      ? '作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。'
+      : '决定适配权重对主模型的影响。';
   }
 
   /** 从表单收集草稿 */
@@ -743,7 +753,8 @@
     $('duration').value = draft.frames;
     var inference = draft.inference_options || {};
     var profile = inference.inference || draft.quality;
-    $('quality').value = profile === 'anyflow' || profile === 'base' ? profile : 'default';
+    var profileOptions = Array.from($('quality').options).map(function (option) { return option.value; });
+    $('quality').value = profileOptions.indexOf(profile) >= 0 ? profile : 'default';
     $('quality').dataset.legacyAnyflow = draft.legacy_anyflow ? '1' : '';
     inferenceFields().forEach(function (field) {
       field.value = inference[field.id] == null ? '' : String(inference[field.id]);
@@ -1517,7 +1528,8 @@
     var audioName = { generate: '生成声音', forced: '沿用输入音轨', none: '静音' }[recipe.audio] || '—';
     var inference = recipe.inference_options || {};
     var profile = inference.inference || recipe.quality || 'default';
-    var steps = job.result && job.result.steps || inference.steps || { anyflow: 4, base: 32, high: 8 }[profile] || 6;
+    var steps = job.result && job.result.steps || inference.steps ||
+      { anyflow: 4, base: 32, high: 8, wushu: 25, combat: 25, realism: 25, camera: 25 }[profile] || 6;
     var checkpoint = inference.checkpoint;
     if (!checkpoint || checkpoint === 'auto') {
       checkpoint = recipe.mode === 'references' || (recipe.mode === 'image' && !inference.inference && profile === 'anyflow') ? 'ref2va' : 'fl2va';
@@ -1599,7 +1611,8 @@
     draft.height = hasPreset ? '' : String(recipe.height || '');
     draft.frames = String(recipe.frames || '73');
     draft.seed = String(recipe.seed == null ? -1 : recipe.seed);
-    draft.quality = recipe.quality === 'high' || recipe.quality === 'anyflow' ? recipe.quality : 'default';
+    draft.quality = recipe.quality === 'high' || recipe.quality === 'anyflow' || COMMUNITY_PROFILES[recipe.quality]
+      ? recipe.quality : 'default';
     draft.inference_options = recipe.inference_options || {};
     draft.legacy_anyflow = draft.quality === 'anyflow' && !draft.inference_options.inference;
     draft.vram_budget = recipe.vram_budget || 'auto';
@@ -1977,6 +1990,18 @@
       var anyflow = (preflightData.items || []).find(function (item) { return item.id === 'models_anyflow'; });
       if (anyflow && anyflow.level !== 'ok') {
         return 'AnyFlow 档位缺少适配器：' + anyflow.detail + '。处理：' + anyflow.fix;
+      }
+    }
+    if (COMMUNITY_PROFILES[profile]) {
+      var community = (preflightData.items || []).find(function (item) { return item.id === 'models_community'; });
+      if (community && community.level !== 'ok' && community.profile_missing) {
+        var checkpoint = (payload.inferenceOptions && payload.inferenceOptions.checkpoint) || '';
+        var variant = checkpoint === 'ref2va' || (!checkpoint && mode === 'references') ? 'ref2va' : 'fl2va';
+        var missing = ((community.profile_missing[profile] || {})[variant]) || [];
+        if (missing.length) {
+          return (INFERENCE_NAMES[profile] || profile) + '缺少社区权重：' + missing.join('、') +
+            '。处理：改用文戏快速档或原版 H3；或按《武戏社区模型下载指南》下载后，放进 models/ 下的 diffusion_models 或 loras 目录，点“重新检查”。';
+        }
       }
     }
     return '';

@@ -40,8 +40,9 @@ type VideoSettingsPanelProps = {
 export function VideoSettingsPanel({ config, model, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
     const h3Mode = getH3VideoMode(config, model);
     const h3Profile = config.h3Inference || (config.h3Quality === "anyflow" ? "anyflow" : "pika");
-    const defaultH3Steps = h3Profile === "anyflow" ? 4 : h3Profile === "base" ? 32
-        : !config.h3Inference && config.h3Quality === "high" ? 8 : 6;
+    const communityProfile = ["wushu", "combat", "realism", "camera"].includes(h3Profile);
+    const h3ProfileSteps: Record<string, number> = { anyflow: 4, base: 32, wushu: 25, combat: 25, realism: 25, camera: 25 };
+    const defaultH3Steps = h3ProfileSteps[h3Profile] ?? (!config.h3Inference && config.h3Quality === "high" ? 8 : 6);
     const h3Value = (key: H3InferenceKey) => config[key] ?? "";
     const updateH3Value = (key: H3InferenceKey) => (value: string) => onConfigChange(key, value);
     const range = h3Mode ? H3_VIDEO_SECONDS : videoSecondsRange;
@@ -121,8 +122,13 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                     <details className="border-t pt-3" style={{ borderColor: theme.node.stroke }}>
                         <summary className="cursor-pointer text-sm font-medium">高级参数</summary>
                         <div className="mt-3 grid grid-cols-2 gap-3">
-                            <H3Select label="推理方案" value={h3Profile} options={[["pika", "Pika H3 Flex"], ["anyflow", "AnyFlow 2.0"], ["base", "原版 H3"]]}
-                                help="预设是一套配置，包含适配权重、采样器和默认步数。"
+                            <H3Select label="推理方案" value={h3Profile}
+                                options={[
+                                    ["pika", "皮卡快速 6 步"], ["anyflow", "AnyFlow 4 步"],
+                                    ["base", "原版 H3 32 步"], ["wushu", "功夫 V7 25 步"], ["combat", "打斗 V2 25 步"],
+                                    ["realism", "写实人像 25 步"], ["camera", "运镜强化 25 步"],
+                                ]}
+                                help="文戏快速档用较少步数出片：皮卡快速、AnyFlow；武戏档包括原版 H3 和社区组合（功夫 V7、打斗 V2、写实人像、运镜强化），社区权重需在 Studio 按《武戏社区模型下载指南》下载。"
                                 onChange={updateH3Value("h3Inference")} />
                             <H3Input label="采样步数" value={h3Value("h3Steps")} type="number" min={1} placeholder={`默认 ${defaultH3Steps}`}
                                 help="主模型更新潜变量的次数。留空使用方案默认调度。"
@@ -156,8 +162,8 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                                     help="提高数值会加强提示词引导，过高也可能损伤自然度。" onChange={updateH3Value("h3Cfg")} />
                                 <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder="例如 12/3"
                                     help="分别改变视频和音频在采样各步的噪声分布。" onChange={updateH3Value("h3Shift")} />
-                                {h3Profile !== "base" && <H3Input label="LoRA 强度" type="number" step="any" value={h3Value("h3LoraStrength")} placeholder="默认 1"
-                                    help="控制适配权重对主模型的影响，通常保持训练时使用的 1.0。" onChange={updateH3Value("h3LoraStrength")} />}
+                                {h3Profile !== "base" && <H3Input label="LoRA 强度" type="number" step="any" value={h3Value("h3LoraStrength")} placeholder={communityProfile ? "组合倍率 1" : "默认 1"}
+                                    help={communityProfile ? "作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。" : "控制适配权重对主模型的影响，通常保持训练时使用的 1.0。"} onChange={updateH3Value("h3LoraStrength")} />}
                                 <H3Input label="自定义噪声表" value={h3Value("h3Knots")} placeholder="例如 1,0.5,0"
                                     help="数值在 0 到 1 间递减，以 0 结尾。三个数表示两步。" onChange={updateH3Value("h3Knots")} />
                                 <H3Select label="视频 VAE 编码" value={h3Value("h3VaeVideoEnc")}
@@ -172,7 +178,8 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                         </details>
                         <details className="mt-3 text-xs text-muted-foreground">
                             <summary className="cursor-pointer">LoRA 和预设说明</summary>
-                            <p className="mt-2">LoRA 是叠加到 H3 主模型上的适配权重。Pika 和 AnyFlow 用各自训练的权重，让 H3 能用较少步数生成视频。原版 H3 直接用主模型。</p>
+                            <p className="mt-2">LoRA 是叠加到 H3 主模型上的适配权重。文戏快速档用较少步数出片：皮卡快速 6 步、AnyFlow 4 步；原版 H3 直接用主模型。</p>
+                            <p className="mt-2">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时自动把触发词补到提示词开头。社区权重需按《武戏社区模型下载指南》在 Studio 手动下载。</p>
                             <p className="mt-2">预设会一起选定适配权重和采样默认值。你可以覆盖步数或解码精度。例如，多参考用 Ref2VA，选 AnyFlow、6 步和 INT8 解码。</p>
                         </details>
                     </details>

@@ -120,7 +120,7 @@ curl -s -X POST "http://127.0.0.1:6008/v1/videos" \
 | 主模型 | MiniMax H3 INT8：FL2VA 19.53 GB、Ref2VA 19.53 GB |
 | 文本编码器 | Qwen3-VL 32B INT8，25.28 GB |
 | VAE | 视频 FP16 4.85 GB / INT8 2.62 GB；音频 FP32 0.58 GB |
-| 适配权重 | Pika H3 Flex LoRA（FL2VA / Ref2VA 各 1.82 GB）、AnyFlow 2.0 四步 |
+| 适配权重 | Pika H3 Flex LoRA（FL2VA / Ref2VA 各 1.82 GB）；AnyFlow 2.0 两个四步适配器不随 8 个公共模型挂载，镜像未内置时按 [AutoDL部署.md 第 2.5 节](AutoDL部署.md#25-可选补装-anyflow-20-适配器) 下载 |
 
 ## 构建过程
 
@@ -176,17 +176,31 @@ pnpm build:cli
 更新包只带源码，**不含 `dist/` 构建产物**，所以覆盖代码后必须重建前端，否则页面仍是旧版、新协议看不到：
 
 ```bash
-# 1. 覆盖代码
-unzip -o 次元创作-H3-代码更新-*.zip -d /root/tela-h3/studio/
+# 1. 先解压到临时目录，再把「代码」里的内容复制到运行目录。
+# 不能直接解压到 /root/tela-h3/studio/，否则会变成 studio/代码/server.py，
+# 服务仍加载旧的 studio/server.py，后续重建也还是旧源码。
+rm -rf /root/tela-h3/pkg/update
+mkdir -p /root/tela-h3/pkg/update
+unzip -o 次元创作-H3-代码更新-*.zip -d /root/tela-h3/pkg/update/
+cp -a /root/tela-h3/pkg/update/代码/. /root/tela-h3/studio/
 
 # 2. 重建前端（约 20 秒，先备份便于回滚）
 cd /root/tela-h3/studio/infinite-canvas
 cp -a apps/cli/dist apps/cli/dist.bak-$(date +%m%d)
 pnpm build:cli
 
-# 3. 重启服务
+# 3. 确认没有正在执行的生成任务后，按端口停止旧进程，再启动：
+for port in 6006 6008 6016 7860; do
+  pid=$(ss -Hltnp "sport = :$port" | grep -oP 'pid=\K[0-9]+' | head -1)
+  if [ -n "$pid" ]; then kill "$pid"; fi
+done
+sleep 3
 bash /root/start.sh
 ```
+
+`ss` 查不到 PID 时先确认服务是否本来就没有运行；不要用 `pkill -f` 匹配脚本路径，以免误杀当前 SSH 会话。
+
+无卡实例执行第 2 步若被 `Killed`（exit 137），改为本地构建并上传完整的 `apps/cli/dist`，不要只传 `index.js`。
 
 判断是否构建过：`ls -l apps/cli/dist/index.js` 的时间应晚于源码，或用 `grep -c hailuo apps/cli/dist/index.js` 确认新协议已打进产物。
 

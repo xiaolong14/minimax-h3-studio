@@ -22,6 +22,12 @@ import time
 from pathlib import Path
 
 import applog
+from inference_profiles import (
+    COMMUNITY_PROFILES,
+    COMMUNITY_SAMPLING,
+    community_missing_by_profile,
+    missing_community_files,
+)
 
 LOG = applog.Log("preflight")
 
@@ -76,7 +82,13 @@ OPTIONAL_MODEL_SPECS = (
 )
 
 MODE_LABELS = {"text": "文生视频", "image": "图生视频", "references": "多参考生成"}
-PROFILE_LABELS = {"default": "Pika 6 步", "high": "Pika 8 步", "anyflow": "AnyFlow 2.0", "base": "原版 H3 32 步"}
+PROFILE_LABELS = {
+    "default": "皮卡文戏快速（6 步）",
+    "high": "Pika 8 步",
+    "anyflow": "AnyFlow 2.0（4 步）",
+    "base": "原版 H3（32 步）",
+    **{name: f"{spec['label']}（{COMMUNITY_SAMPLING['steps']} 步）" for name, spec in COMMUNITY_PROFILES.items()},
+}
 
 REQUIRED_VENDOR = (
     ("bootstrap/bootstrap.min.css", "页面基础样式"),
@@ -233,6 +245,19 @@ def check_optional_models(models_dir: Path) -> list[dict]:
     ) | {"silent": True}]
 
 
+def check_community_models(models_dir: Path) -> list[dict]:
+    absent = missing_community_files(models_dir)
+    if not absent:
+        return [_item("models_community", "ok", "社区武戏档位权重齐全")]
+    labels = "、".join(dict.fromkeys(label for label, _ in absent))
+    return [_item(
+        "models_community", "warn", "社区武戏档位尚未准备权重",
+        f"缺少 {labels}（共 {len(absent)} 个文件），这些文件不在自动下载清单内。",
+        "不用社区武戏档位时无需处理；需要时按《武戏社区模型下载指南》下载，"
+        "放进 models/ 下的 diffusion_models 或 loras 目录后点“重新检查”。",
+    ) | {"silent": True, "profile_missing": community_missing_by_profile(models_dir)}]
+
+
 def check_ffmpeg() -> list[dict]:
     explicit = os.environ.get("TELA_FFMPEG", "").strip()
     if explicit:
@@ -354,6 +379,7 @@ def run_checks(data_root: Path, code_root: Path, tela_bin: Path) -> dict:
                                                         f"{error}", "查看 logs/studio.log")])[0]]
     items += models_items
     items += _guard("models_anyflow", check_optional_models, models_dir)
+    items += _guard("models_community", check_community_models, models_dir)
     items += _guard("ffmpeg", check_ffmpeg)
     items += _guard("gpu", check_gpu)
     items += _guard("storage", check_storage, data_root, bool(blocked))
@@ -426,13 +452,17 @@ def snapshot() -> dict:
     }
 
 
-def blockers_for(mode: str, profile: str = "default") -> list[dict]:
+def blockers_for(mode: str, profile: str = "default", checkpoint: str = "auto") -> list[dict]:
     """生成前的拦截依据。自检未跑过时放行，避免误拦。"""
     data = snapshot()
     if data.get("fail_open"):
         return []
     if mode in data.get("usable_modes", []):
-        return [] if profile != "anyflow" else _anyflow_blockers()
+        if profile == "anyflow":
+            return _anyflow_blockers()
+        if profile in COMMUNITY_PROFILES:
+            return _community_blockers(profile, mode, checkpoint)
+        return []
     unusable = data.get("unusable", {}).get(mode)
     if unusable:
         return [{
@@ -458,7 +488,27 @@ def _anyflow_blockers() -> list[dict]:
         "level": "warn",
         "title": "AnyFlow 档位缺少适配器",
         "detail": "缺少 " + "、".join(absent) + "，该档位会在推理时失败。",
-        "fix": "改用 Pika 或原版 H3 档位；或把 AnyFlow LoRA 放进 loras/ 目录。",
+        "fix": "改用皮卡文戏快速或原版 H3 档位；或把 AnyFlow LoRA 放进 loras/ 目录。",
+    }]
+
+
+def _community_blockers(profile: str, mode: str, checkpoint: str = "auto") -> list[dict]:
+    models_dir = snapshot().get("models_dir")
+    if not models_dir or not Path(models_dir).is_dir():
+        return []
+    model_mode = {"fl2va": "image", "ref2va": "references"}.get(checkpoint, mode)
+    absent = missing_community_files(Path(models_dir), profile, model_mode)
+    if not absent:
+        return []
+    label = COMMUNITY_PROFILES[profile]["label"]
+    labels = "、".join(dict.fromkeys(item[0] for item in absent))
+    return [{
+        "id": f"{profile}_models",
+        "level": "warn",
+        "title": f"{label}缺少社区权重",
+        "detail": f"缺少 {labels}，该档位会在推理时失败。",
+        "fix": "改用文戏快速档或原版 H3；或按《武戏社区模型下载指南》下载对应文件，"
+               "放进 models/ 下的 diffusion_models 或 loras 目录后点“重新检查”。",
     }]
 
 

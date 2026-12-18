@@ -33,4 +33,8 @@ Tela 默认版本升级到 v0.5.8，选择 cu134 构建：驱动 610.43.03 满�
 
 AnyFlow 2.0 四步蒸馏采用请求级集成，不单独启动推理服务：Tela 的 `/render` 原生接受顶层 `preset` 字段。FL2VA 文生和首尾帧使用 `anyflow2-t2va`，Ref2VA 使用 `anyflow2-ref2va`；preset 自带 `steps=4`，Studio 不再重复传步数。显式改步数等采样参数时展开同一套 preset 配置。适配器放 `runtime/models/loras/`，两个文件均约 2.78 GB。preset 必须随 FL2VA/Ref2VA 主模型匹配，不能仅按素材是否带图片选择。
 
-下载策略固定为「先测速、再选路径」：HuggingFace 文件优先用仙宫云官方镜像 `http://hf.x-gpu.com`（单文件替换域名 + `wget -nc -P`，仓库用 `HF_ENDPOINT` + `hf download`），实测 300–440 MB/s；GitHub Release 直连也可先测速（本实例约 24.5 MiB/s）。只有在专属镜像不可用时才用通用 hf-mirror 加 aria2 16 连接（约 15 MiB/s，且可能 TLS 中断），最后才本机下载后 SFTP 上传。
+下载策略固定为「先测速、再选路径」：HuggingFace 文件优先用仙宫云官方镜像 `http://hf.x-gpu.com`（单文件替换域名 + `wget -nc -P`，仓库用 `HF_ENDPOINT` + `hf download`），实测 300–440 MB/s；GitHub Release 直连也可先测速（本实例约 24.5 MiB/s）。只有在专属镜像不可用时才用通用 hf-mirror 加 aria2 16 连接（约 15 MiB/s，且可能 TLS 中断），最后才本机下载后 SFTP 上传。注意该镜像对 16 GB 以上单文件会在 16.8 GB 处断开且不支持续传，34 GB 的全量社区主干不走它。
+
+## 社区武戏档位
+
+推理下拉分「文戏快速」与「武戏」两组，档位定义统一放在 `代码/inference_profiles.py`，服务端校验、Tela 启动参数、自检以它为准；网页、次元创作和文档按它同步档位名称与默认步数。新增社区档位时改这一处，再同步界面选项和文档。社区档位不用 Tela 官方 preset，由常驻 `serve` 传全量启动参数，LoRA 以 `--lora 文件:强度:fold` 在加载时融合，不占运行时显存；`lora_strength` 对社区档位表示整组倍率，默认 1 即作者推荐配比，服务端按默认总权重乘以倍率后不得超过 1.65（这个上限是本次档位设计的边界，调整前需确认）。社区 LoRA 要求触发词在提示词开头，只在 `run_render` 发给 Tela 的请求副本里补，重复提交不叠加，保存的配方和标题保持原文。社区权重不纳入 `bootstrap.py` 自动下载清单（`MODEL_FILES` 仍只有 8 个 convrot 文件），需按《武戏社区模型下载指南》手动下载；自检的 `models_community` 只作静默提示，并在 `profile_missing` 中按档位与 FL2VA/Ref2VA 列出缺失文件，前端和提交拦截只拦当前所选档位缺文件的请求。功夫 V7 组合按作者要求绑定全量 FL2VA/Ref2VA 主干，其余档位沿用剪枝主干。

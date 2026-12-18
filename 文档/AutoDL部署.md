@@ -80,6 +80,57 @@ EOF
 
 输出 `ready: True`、`min_free: 8` 表示 8 个软链全部被识别。
 
+### 2.5 可选：补装 AnyFlow 2.0 适配器
+
+上面 8 个公共模型只覆盖主模型、文本编码器、VAE 和两个 Pika LoRA，**不包含 AnyFlow 的两个四步适配器**。只用默认 Pika 时无需下载；要在推理方案中切换到 AnyFlow，需先补齐对应文件，否则提交时会报缺适配器。
+
+先下载 FL2VA 文生和首尾帧使用的 t2va 文件：
+
+```bash
+mkdir -p /root/tela-h3/studio/models/loras
+url="https://hf-mirror.com/sfumato-ai/AnyFlow2-H3-safetensors/resolve/main/anyflow2_h3_t2va_33b_4step_bf16.safetensors"
+target="/root/tela-h3/studio/models/loras/anyflow2_h3_t2va_33b_4step_bf16.safetensors"
+printf '下载地址：%s\n目标路径：%s\n已有字节：' "$url" "$target"
+if [ -f "$target" ]; then stat -c %s "$target"; else echo 0; fi
+curl -L -# -C - -o "$target" "$url"
+stat -c '最终大小：%s 字节' "$target"
+```
+
+再下载 Ref2VA 多参考使用的 ref2va 文件：
+
+```bash
+mkdir -p /root/tela-h3/studio/models/loras
+url="https://hf-mirror.com/sfumato-ai/AnyFlow2-H3-safetensors/resolve/main/anyflow2_h3_ref2va_33b_4step_bf16.safetensors"
+target="/root/tela-h3/studio/models/loras/anyflow2_h3_ref2va_33b_4step_bf16.safetensors"
+printf '下载地址：%s\n目标路径：%s\n已有字节：' "$url" "$target"
+if [ -f "$target" ]; then stat -c %s "$target"; else echo 0; fi
+curl -L -# -C - -o "$target" "$url"
+stat -c '最终大小：%s 字节' "$target"
+```
+
+两个文件完整时均为 **2,781,163,424 字节**。下载后解析 safetensors 头，确认没有截断：
+
+```bash
+python3 - <<'PY'
+import json, struct
+from pathlib import Path
+base = Path('/root/tela-h3/studio/models/loras')
+for name in ('anyflow2_h3_t2va_33b_4step_bf16.safetensors',
+             'anyflow2_h3_ref2va_33b_4step_bf16.safetensors'):
+    path = base / name
+    size = path.stat().st_size
+    with path.open('rb') as handle:
+        header_size = struct.unpack('<Q', handle.read(8))[0]
+        header = json.loads(handle.read(header_size))
+    bad = [key for key, value in header.items()
+           if key != '__metadata__' and value.get('data_offsets')
+           and 8 + header_size + value['data_offsets'][1] > size]
+    print(f'{name}: {size} 字节, {len(header)} 个张量, 越界 {len(bad)}')
+PY
+```
+
+应显示每个文件 629 个张量、越界 0。直连 HuggingFace 更快时，可把 URL 域名换成 `huggingface.co`；下载参数保持不变。
+
 ## 3. 准备运行时
 
 ```bash
@@ -139,6 +190,9 @@ ls -lh dist/index.js   # 约 470K
 cd /root/tela-h3/studio/infinite-canvas
 export TELA_DATA_ROOT=/root/tela-h3/studio
 export H3_STUDIO_AUTOSTART=1
+# 使用海螺原生协议时，改成 6008 的实际公网根地址，不要带末尾 / 或 /v1。
+# portal.py 会改写 Host 并丢弃 X-Forwarded-*，不设置时下载链接可能变成 localhost。
+# export TELA_PUBLIC_BASE_URL="https://<6008 对外地址>"
 exec node apps/cli/dist/index.js serve --port 6016
 ```
 

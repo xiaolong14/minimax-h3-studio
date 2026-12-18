@@ -175,6 +175,7 @@ $StudioFiles = @(
     "bootstrap.py",
     "applog.py",
     "preflight.py",
+    "inference_profiles.py",
     "video_api.py",
     "video_jobs.py",
     "portal.py",

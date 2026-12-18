@@ -28,6 +28,8 @@ DSW 的 `/proxy/7860/` 路径使用阿里云登录会话。无登录会话的客
 
 `download_models()` 对已存在的八个模型文件直接复用，不读取权重或计算 SHA-256。缺少文件时才获取 ModelScope 清单并下载缺失项；下载和断点续传以预期文件大小作为完整条件，未收齐时保留 `.part` 并停止启动。旧版脚本会对已有权重完整计算哈希，升级 `bootstrap.py` 后避免约 76 GiB 的启动读取。操作与日志说明见 [DSW 部署文档第 4 节](../文档/DSW部署.md#4-下载完成后启动页面)。
 
+基础 `MODEL_FILES` 的八个文件不含两个 AnyFlow 2.0 适配器。AutoDL 公共库挂载流程只覆盖这八个文件，因此默认 Pika 可直接使用，切 AnyFlow 前必须另下 t2va / ref2va 两个约 2.78 GB 文件；2026-12-12 已在 AutoDL 部署文档第 2.5 节补齐下载和 safetensors 头校验。
+
 网页作品库原先只筛选 `api=0` 任务，且只接受 `h3_*.mp4`，所以 API Key 任务完成后不会出现。现在网页任务、作品库、作品详情和批量下载共用两类任务，API 作品使用 `video_<job_id>.mp4`。API 上传和页面上传都保存原始文件名元数据，详情按 `payload.refs` 保留混合参考素材的提交顺序。
 
 ## Tela 显存预算
@@ -84,6 +86,8 @@ Tela v0.5.8 的 `presets/anyflow2-ref2va.txt` 写死 `checkpoint=Minimax-h3_Sing
 
 脚本的 `$StudioFiles` 是固定白名单，新增 `代码/*.py` 运行模块时必须同步加入，否则打包能成功但服务器启动会缺模块。2026-12-11 已补齐此前漏掉的 `applog.py`、`preflight.py`；对照方式为 `Get-ChildItem 代码 -File` 与白名单逐项比对。
 
+更新包根目录带 `代码/`、`文档/`，不能直接解压到 `/root/tela-h3/studio/`，否则新代码落到 `studio/代码/`，服务和 `infinite-canvas` 构建仍使用旧文件。正确做法是先解压到临时目录，再执行 `cp -a <临时目录>/代码/. /root/tela-h3/studio/`，随后重建 CLI。2026-12-12 已修正 AutoDL 镜像更新文档。
+
 ## 运行环境自检与日志
 
 H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，排查成本高。现行约定：服务永远启动，缺依赖只提示。自检实现放在 `代码/preflight.py`，只读、不下载、不写业务数据，每个检查用 `_guard` 包裹，自身异常降级成 warn；结论挂在 `/api/health.preflight`，`/api/preflight` 供页面"重新检查"，`blockers_for(mode, profile)` 供提交前拦截。自检未跑过时按 fail-open 放行，避免误拦正常生成。
@@ -117,3 +121,9 @@ H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，�
 `bootstrap.py` 的下载和缺失检测都只遍历 `MODEL_FILES`（8 个 convrot 版权重），ModelScope 清单里多出来的文件不会被下载，`models-manifest.json` 也只记录这 8 个。所以删除清单外的模型（例如 Singularity 版 ref2va）不会触发重新下载，preflight 也不会报错。
 
 判断一个模型能不能删，先看三处：`MODEL_FILES` 清单、`models-manifest.json`、`presets/*.txt` 的 `checkpoint=`。三处都不出现，才是真正闲置。
+
+## 社区武戏档位
+
+社区权重（功夫 V7、打斗 V2、动作连贯修复 V2、空间物理、写实人像、运镜强化及 Comfy-Org 全量主干）均来自 HuggingFace 社区仓库，原作者只在 ComfyUI 工作流里验证过，没有 Tela v0.5.8 的适配结论。接入时先跑 480P 短片段验证 `--lora <文件>:<强度>:fold` 和全量主干能否正常加载出片，再谈效果对比。功夫 V7 的 FL2VA LoRA 是 bf16 文本编码器训练的（文件名带 `bf16te`），Studio 默认 int8 编码器，效果可能有差异；多参考 LoRA 0.75 是按 FL2VA 比例暂定的初始值。
+
+34 GB 的全量主干用 `hf-mirror.com` + `aria2c -x16 -s16 -k1M --continue=true` 下载，后台跑时用 `setsid --wait aria2c ... > /tmp/<名>.log 2>&1 &` 再 `tail -f --pid=<pid> <日志>`，这样即使 `setsid` 在作业控制下 fork 出子进程，`tail -f` 也会等到 aria2 结束；不用 `--wait` 时 `$!` 可能立刻退出导致看不到进度。
