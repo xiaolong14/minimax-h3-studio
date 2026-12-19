@@ -98,6 +98,7 @@ export const H3_INFERENCE_FIELDS = {
     h3LoraStrength: "lora_strength",
     h3VaeVideoEnc: "vae_video_enc",
     h3VaeVideoDec: "vae_video_dec",
+    h3StepCache: "step_cache",
     h3Crf: "crf",
     h3PixFmt: "pix_fmt",
 } as const;

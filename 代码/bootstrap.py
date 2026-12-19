@@ -24,11 +24,12 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 GIB = 1024**3
 HASH_LOG_LOCK = Lock()
 DEFAULT_MIN_FREE_GIB = max(90, int(os.environ.get("TELA_MIN_FREE_GIB", "90")))
-TELA_VERSION = os.environ.get("TELA_VERSION", "v0.5.8")
+TELA_VERSION = os.environ.get("TELA_VERSION", "v0.5.25")
 TELA_ARCHIVE_NAME = "tela-linux-x86_64-cu134.tar.gz"
 TELA_RELEASE_DIGESTS = {
     "v0.5.1": "7bc1b9b867c69da75e1ee7537f43bc279816f87f3cc8e76def5c0985e9bd0b7b",
     "v0.5.8": "ab84b6710b3d9aa44eea64bbae48359defa85a2e14bf0a6ed428a0d4b47b66b1",
+    "v0.5.25": "62d5e86b78e9e5e2c40c1a6c0acdfcefac2e2d70e2834cec06b63f621abf3a59",
 }
 TELA_ASSET = os.environ.get(
     "TELA_ASSET_URL",

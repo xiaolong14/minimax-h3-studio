@@ -20,7 +20,7 @@ const resolutionOptions = [
     { value: "1080", label: "1080p" },
 ];
 const h3Samplers: [string, string][] = [["", "方案默认"], ...[
-    "lcm", "euler", "piflow", "euler_ancestral", "res_multistep",
+    "lcm", "euler", "piflow", "euler_ancestral", "res_multistep", "res_2s",
     "dpmpp_2m", "dpmpp_2m_sde", "er_sde", "dpmpp_3m_sde",
 ].map((name): [string, string] => [name, name])];
 // 各推理方案的推荐采样默认值，仅用于界面占位提示，留空时由 Studio 按方案套用
@@ -34,7 +34,7 @@ const h3ProfileDefaults: Record<string, { steps: number; sampler: string; cfg: s
     camera: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
 };
 // 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
-const h3ProfileResetKeys = ["h3Steps", "h3Sampler", "h3Cfg", "h3Shift", "h3Knots", "h3LoraStrength"] as const;
+const h3ProfileResetKeys = ["h3Steps", "h3Sampler", "h3Cfg", "h3Shift", "h3Knots", "h3LoraStrength", "h3StepCache"] as const;
 
 export const videoResolutionOptions = resolutionOptions.map((item) => ({ value: item.value, label: item.label }));
 export const videoSizeOptions = videoRatioOptions.map((item) => ({ value: item.value, label: item.value === "auto" ? "自动" : item.value }));
@@ -163,8 +163,8 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                                 help="加载的 H3 主权重决定可用的素材模式。选择原版 H3 则使用主权重直接推理。"
                                 onChange={updateH3Value("h3Checkpoint")} />
                             <H3Select label="视频 VAE 解码" value={h3Value("h3VaeVideoDec")}
-                                options={[["", "默认（INT8）"], ["int8", "INT8"], ["int8:bf16", "INT8:BF16"], ["int4", "INT4（SM 86/89）"]]}
-                                help="把采样后的潜变量还原成画面。INT4 需要受支持的 Ampere 或 Ada GPU。"
+                                options={[["", "默认（INT8）"], ["int8", "INT8"], ["int8:bf16", "INT8:BF16"], ["int4", "INT4（SM 86/89）"], ["fp16", "FP16"]]}
+                                help="把采样后的潜变量还原成画面。INT4 需要受支持的 Ampere 或 Ada GPU；FP16 需已安装 FP16 视频 VAE 文件，较慢但画质更好。"
                                 onChange={updateH3Value("h3VaeVideoDec")} />
                             <H3Select label="显存预算" value={config.h3VramBudget || "auto"} options={[["auto", "自动"], ...["6", "8", "12", "16"].map((gb): [string, string] => [gb + "gb", gb + " GB"])]} onChange={(value) => onConfigChange("h3VramBudget", value)} />
                             <label className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
@@ -182,6 +182,9 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                             <div className="mt-2 grid grid-cols-2 gap-3">
                                 <H3Select label="采样器" value={h3Value("h3Sampler")} options={samplerOptions}
                                     help="决定每一步如何用主模型的预测更新潜变量。" onChange={updateH3Value("h3Sampler")} />
+                                <H3Select label="步间缓存" value={h3Value("h3StepCache")}
+                                    options={[["", "默认（关闭）"], ["liteca", "LiteCa（25/32 步推荐）"], ["tea", "Tea"], ["taylor", "Taylor"]]}
+                                    help="复用相邻采样步的结果提速。仅对 10 步以上的确定性采样生效，如原版 H3 32 步和社区 25 步 Euler；少步蒸馏方案会自动跳过。" onChange={updateH3Value("h3StepCache")} />
                                 <H3Input label="提示词引导 CFG" type="number" min={0} step="any" value={h3Value("h3Cfg")} placeholder={`默认 ${profileDefaults.cfg}`}
                                     help="提高数值会加强提示词引导，过高也可能损伤自然度。" onChange={updateH3Value("h3Cfg")} />
                                 <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder={`默认 ${profileDefaults.shift}`}

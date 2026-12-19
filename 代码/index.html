@@ -322,11 +322,12 @@
                 </div>
                 <div class="adv-field">
                   <label for="vae_video_dec">视频 VAE 解码</label>
-                  <select id="vae_video_dec" class="mini-select" data-h3-option title="把生成的潜变量还原成视频画面。">
+                  <select id="vae_video_dec" class="mini-select" data-h3-option title="把生成的潜变量还原成视频画面。FP16 需已安装 FP16 视频 VAE 文件。">
                     <option value="">默认（INT8）</option>
                     <option value="int8">INT8</option>
                     <option value="int8:bf16">INT8:BF16</option>
                     <option value="int4">INT4（SM 86/89）</option>
+                    <option value="fp16">FP16（较慢，画质更好）</option>
                   </select>
                 </div>
                 <div class="adv-field">
@@ -387,6 +388,7 @@
                       <option value="piflow">piflow</option>
                       <option value="euler_ancestral">euler_ancestral</option>
                       <option value="res_multistep">res_multistep</option>
+                      <option value="res_2s">res_2s</option>
                       <option value="dpmpp_2m">dpmpp_2m</option>
                       <option value="dpmpp_2m_sde">dpmpp_2m_sde</option>
                       <option value="er_sde">er_sde</option>
@@ -408,6 +410,15 @@
                   <div class="adv-field">
                     <label for="lora_strength">LoRA 强度</label>
                     <input id="lora_strength" data-h3-option title="决定适配权重对主模型的影响；社区档位里是整组 LoRA 的倍率。" type="number" step="any" placeholder="默认 1">
+                  </div>
+                  <div class="adv-field">
+                    <label for="step_cache">步间缓存</label>
+                    <select id="step_cache" class="mini-select" data-h3-option title="复用相邻采样步的结果提速；仅对 10 步以上的确定性采样（如原版 32 步、社区 25 步 Euler）生效，少步蒸馏方案会自动跳过。">
+                      <option value="">默认（关闭）</option>
+                      <option value="liteca">LiteCa（25/32 步推荐）</option>
+                      <option value="tea">Tea</option>
+                      <option value="taylor">Taylor</option>
+                    </select>
                   </div>
                   <div class="adv-field">
                     <label for="vae_video_enc">视频 VAE 编码</label>

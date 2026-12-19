@@ -164,7 +164,7 @@ def check_tela_binary(tela_bin: Path) -> list[dict]:
     return [_item(
         "tela", "error", "缺少 Tela 推理程序（tela）",
         f"找不到可执行的 Tela：{candidate}。生成时会在启动推理服务这一步失败。",
-        "用 start.sh 启动会自动安装；手工部署时把 tela-linux-x86_64-v0.5.8-cu134.tar.gz 放好，或设置 TELA_BIN 指向已解压的 tela。",
+        "用 start.sh 启动会自动安装；手工部署时把 Tela 预编译包解压好，或设置 TELA_BIN 指向已解压的 tela。",
     )]
 
 

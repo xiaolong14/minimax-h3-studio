@@ -40,7 +40,7 @@
   };
   var COMMUNITY_PROFILES = { wushu: 1, combat: 1, realism: 1, camera: 1 };
   // 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
-  var PROFILE_RESET_FIELDS = ['steps', 'sampler', 'cfg', 'shift', 'knots', 'lora_strength'];
+  var PROFILE_RESET_FIELDS = ['steps', 'sampler', 'cfg', 'shift', 'knots', 'lora_strength', 'step_cache'];
   // 各推理方案的推荐采样默认值，仅用于界面占位提示，提交留空时由服务端套用
   var PROFILE_SAMPLING_DEFAULTS = {
     default: { steps: 6, sampler: 'lcm', cfg: '1.0', shift: '12/3' },
@@ -2520,8 +2520,8 @@
       button.disabled = true;
       button.textContent = '正在释放…';
       try {
-        await api('/api/free', { method: 'POST' });
-        toast('已卸载 Tela 模型，下次生成时重新加载。');
+        var result = await api('/api/free', { method: 'POST' });
+        toast(result.freed_in_place ? '已释放 Tela 占用的显存，下次生成快速恢复。' : '已卸载 Tela 模型，下次生成时重新加载。');
         await refreshHealth();
       } catch (error) {
         toast('释放失败：' + error.message, 'error');

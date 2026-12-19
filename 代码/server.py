@@ -246,7 +246,7 @@ MODE_CONFIG = {
 }
 CHECKPOINT_MODES = {"fl2va": "image", "ref2va": "references"}
 SAMPLERS = {
-    "lcm", "euler", "piflow", "euler_ancestral", "res_multistep",
+    "lcm", "euler", "piflow", "euler_ancestral", "res_multistep", "res_2s",
     "dpmpp_2m", "dpmpp_2m_sde", "er_sde", "dpmpp_3m_sde",
 }
 TELA_MANAGER = None
@@ -390,7 +390,8 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
         "checkpoint": {"auto", *CHECKPOINT_MODES},
         "sampler": SAMPLERS,
         "vae_video_enc": {"int8", "fp16"},
-        "vae_video_dec": {"int8", "int8:bf16", "int4"},
+        "vae_video_dec": {"int8", "int8:bf16", "int4", "fp16"},
+        "step_cache": {"off", "liteca", "tea", "taylor"},
         "pix_fmt": {"yuv420p", "yuv444p"},
     }
     for field, allowed in choices.items():
@@ -608,6 +609,31 @@ class TelaProcessManager:
         self.model_args = ()
         self.state = "idle"
 
+    def free_vram(self) -> bool:
+        """优先让 Tela 原地释放显存并保留进程；旧版无 /free 时回退到卸载进程。"""
+        process = self.process
+        if process is None or process.poll() is not None:
+            self._stop()
+            return False
+        if self.state == "parked":
+            return True
+        request = Request(
+            f"{TELA_URL}/free", data=b"{}",
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        try:
+            with urlopen(request, timeout=30) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            if not isinstance(result, dict) or result.get("ok") is False:
+                raise ValueError("Tela /free 未返回有效结果")
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+            print(f"[推理服务] Tela /free 不可用，改为卸载进程：{error}", flush=True)
+            self._stop()
+            return False
+        self.state = "parked"
+        print(f"[推理服务] Tela 已原地释放显存（可用 {result.get('vram_free_mb', '—')} MB），下次生成快速恢复。", flush=True)
+        return True
+
     def interrupt(self) -> None:
         process = self.process
         if process is None or process.poll() is not None:
@@ -632,6 +658,8 @@ class TelaProcessManager:
             *model_args,
             "--spark", "on" if spark else "off",
             "--vram-budget", vram_budget,
+            # v0.5.23 起 /render 默认关闭，Studio 仍使用这套同源本地接口。
+            "--allow-legacy-render",
             "--listen", "127.0.0.1:8765",
         ]
         LOG.info("启动推理服务", job=job.job_id, vram_budget=vram_budget, spark=spark,
@@ -740,7 +768,7 @@ class TelaProcessManager:
         return {
             "ok": True,
             "ready": running and state in {"ready", "generating"},
-            "state": state,
+            "state": "idle" if state == "parked" else state,
             "renders": self.renders,
             "vram_budget": self.vram_budget if running else None,
             "default_vram_budget": DEFAULT_VRAM_BUDGET,
@@ -802,6 +830,8 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     **{field: options[field] for field in ("crf", "pix_fmt") if field in options},
                 }
             steps_label = f"{profile} · {steps} 步 · 视频解码 {options.get('vae_video_dec', 'int8')}"
+            if options.get("step_cache"):
+                steps_label += f" · 步缓存 {options['step_cache']}"
             print(f"[生成开始] {job.job_id} · {label} · {output_name} · {width}x{height} · {payload['frames']} 帧 · {steps_label} · 显存预算 {vram_budget}", flush=True)
             if keyframe:
                 extension_keyframe(job, keyframe, JOBS_LOCK)
@@ -819,6 +849,8 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     audio_bundle.unlink(missing_ok=True)
                     manager.encode_audio_refs(job, audio_refs, audio_bundle)
                     payload["options"] = [*payload.get("options", []), f"refmod={audio_bundle.as_posix()}"]
+            if options.get("step_cache"):
+                payload["options"] = [*payload.get("options", []), f"step-cache={options['step_cache']}"]
             # 社区 LoRA 要求触发词位于提示词开头；只在真正发给 Tela 的副本里补，配方和标题保持原文。
             stack = community_stack(profile, checkpoint_mode)
             if stack and stack["trigger"]:
@@ -1238,11 +1270,12 @@ class TelaPageHandler(BaseHTTPRequestHandler):
                     self.send_json(409, {"ok": False, "error": "正在加载模型或生成视频，任务完成后可释放显存。"})
                     return
                 try:
-                    TELA_MANAGER._stop()
+                    freed_in_place = TELA_MANAGER.free_vram()
                 finally:
                     TELA_MANAGER.lock.release()
-                print("[推理服务] 已卸载 Tela 模型进程，下次生成时按需加载。", flush=True)
-                self.send_json(200, TELA_MANAGER.health())
+                if not freed_in_place:
+                    print("[推理服务] 已卸载 Tela 模型进程，下次生成时按需加载。", flush=True)
+                self.send_json(200, {**TELA_MANAGER.health(), "freed_in_place": freed_in_place})
             else:
                 self.send_json(404, {"ok": False, "error": "找不到请求的接口。"})
         except (BrokenPipeError, ConnectionResetError):

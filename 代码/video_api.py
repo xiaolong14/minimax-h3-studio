@@ -59,7 +59,7 @@ DATA_MEDIA_SUFFIXES = {
 KEYFRAMES = {"input_reference": "first_frame", "last_frame": "last_frame"}
 INFERENCE_OPTIONS = {
     "inference", "checkpoint", "steps", "sampler", "cfg", "shift", "knots", "lora_strength",
-    "vae_video_enc", "vae_video_dec", "crf", "pix_fmt",
+    "vae_video_enc", "vae_video_dec", "step_cache", "crf", "pix_fmt",
 }
 RENDER_OPTIONS = {"audio", "seed", "spark", "vram_budget", "source_audio", "quality"} | INFERENCE_OPTIONS
 H3_EXTENSION_FIELDS = RENDER_OPTIONS | {"size"}
