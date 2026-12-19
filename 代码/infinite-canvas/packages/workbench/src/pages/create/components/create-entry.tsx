@@ -1,6 +1,7 @@
-import { Download, FolderPlus, ImagePlus, LoaderCircle, Music2, RotateCcw, Video } from "lucide-react";
+import { ChevronDown, Download, FolderPlus, ImagePlus, LoaderCircle, Music2, RotateCcw, Video } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import type { StoredOutputAudio, StoredOutputImage, StoredOutputVideo } from "@infinite-canvas/shared/sync-records";
 import { ImageThumbnail } from "@workbench/components/image-thumbnail";
@@ -25,12 +26,13 @@ export type CreateEntryActions = {
     onSaveVideo: (log: VideoLog, video: StoredOutputVideo) => Promise<void>;
     onDownloadVideo: (video: StoredOutputVideo) => Promise<void>;
     onDownloadAudio: (audio: StoredOutputAudio) => Promise<void>;
-    onReuse: (log: CreateLog) => void;
+    onReuse: (log: CreateLog, includeParams?: boolean) => void;
     onRegenerate: (log: CreateLog) => void;
     onWaitVideo: (log: VideoLog) => void;
 };
 
 export function CreateEntry({ log, actions, hidePrompt = false }: { log: CreateLog; actions: CreateEntryActions; hidePrompt?: boolean }) {
+    const [reuseOpen, setReuseOpen] = useState(false);
     return (
         <article>
             {hidePrompt ? null : <div className="mb-1 flex justify-end">
@@ -52,7 +54,22 @@ export function CreateEntry({ log, actions, hidePrompt = false }: { log: CreateL
                 <div className="flex min-w-0 items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground">
                     {entrySummary(log).map((value) => <span key={value} className="truncate">{value}</span>)}
                 </div>
-                <Button variant="ghost" size="xs" className="shrink-0" onClick={() => actions.onReuse(log)}><RotateCcw data-icon="inline-start" />复用提示词</Button>
+                <Popover open={reuseOpen} onOpenChange={setReuseOpen}>
+                    <PopoverTrigger asChild>
+                        <Button variant="ghost" size="xs" className="shrink-0"><RotateCcw data-icon="inline-start" />复用提示词<ChevronDown aria-hidden className="size-3 opacity-70" /></Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" sideOffset={4} className="w-64 p-1.5">
+                        <div className="px-2 py-1 text-xs text-muted-foreground">选择复用方式</div>
+                        <button type="button" className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setReuseOpen(false); actions.onReuse(log, false); }}>
+                            <span>只复用提示词和素材</span>
+                            <span className="text-xs text-muted-foreground">沿用提示词与参考素材，保留当前参数</span>
+                        </button>
+                        <button type="button" className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setReuseOpen(false); actions.onReuse(log, true); }}>
+                            <span>复用参数 + 提示词 + 素材</span>
+                            <span className="text-xs text-muted-foreground">同时恢复这次生成的模型与生成参数</span>
+                        </button>
+                    </PopoverContent>
+                </Popover>
             </div>
             <CreateEntryResults log={log} actions={actions} />
         </article>

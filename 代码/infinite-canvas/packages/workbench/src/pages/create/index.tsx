@@ -20,6 +20,7 @@ import { useReferenceImages } from "@workbench/hooks/use-reference-images";
 import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { useCreateGeneration } from "./use-create-generation";
 import { isRuntimeOptionKey, type RuntimeOptions } from "./create-runtime-config";
+import { H3_VIDEO_KEYS } from "@infinite-canvas/shared/model-execution";
 import { GenerationRecordDeletion, readGenerationRecords } from "@workbench/services/generation-records";
 import { storage } from "@workbench/services/storage/runtime";
 import { readImageBlob } from "@workbench/services/image-storage";
@@ -384,9 +385,36 @@ export default function CreatePage() {
         else toast.warning("请选择 H3 视频模型来使用音频或视频资产。", workbenchMessageOptions.warning);
     };
 
-    const reuse = async (log: CreateLog) => {
+    const restoreLogParams = (log: CreateLog) => {
+        if (log.kind === "image") {
+            const model = log.config.imageModel || log.config.model || log.model;
+            if (model) updateConfig("imageModel", model);
+            setRuntimeOptions((current) => ({ ...current, quality: log.config.quality, size: log.config.size, count: log.config.count || String(log.imageCount) }));
+        } else if (log.kind === "video") {
+            const model = log.config.videoModel || log.config.model || log.model;
+            if (model) updateConfig("videoModel", model);
+            updateConfig("videoSize", log.config.size);
+            const h3 = Object.fromEntries(H3_VIDEO_KEYS.map((key) => [key, log.config[key] ?? ""])) as RuntimeOptions;
+            setRuntimeOptions((current) => ({
+                ...current,
+                vquality: log.config.vquality,
+                videoSeconds: log.config.videoSeconds,
+                videoGenerateAudio: log.config.videoGenerateAudio,
+                videoWatermark: log.config.videoWatermark,
+                videoMode: log.config.videoMode,
+                ...h3,
+            }));
+        } else {
+            const model = log.config.audioModel || log.config.model || log.model;
+            if (model) updateConfig("audioModel", model);
+            setRuntimeOptions((current) => ({ ...current, audioVoice: log.config.audioVoice, audioFormat: log.config.audioFormat, audioSpeed: log.config.audioSpeed }));
+        }
+    };
+
+    const reuse = async (log: CreateLog, includeParams = false) => {
         setType(log.kind);
         setPrompt(log.prompt);
+        if (includeParams) restoreLogParams(log);
         await prepareReferences((signal) => acceptReferences(log.references, signal, "replace"));
     };
 
@@ -461,7 +489,7 @@ export default function CreatePage() {
         onSaveVideo: saveVideo,
         onDownloadVideo: downloadVideo,
         onDownloadAudio: downloadAudio,
-        onReuse: (log) => void reuse(log),
+        onReuse: (log, includeParams) => void reuse(log, includeParams),
         onRegenerate: (log) => void regenerate(log),
         onWaitVideo: (log) => generation.waitVideoResult(log),
     };
