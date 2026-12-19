@@ -4,7 +4,7 @@
 
 Tela × MiniMax H3 在 DSW 使用 `X-Aliyun-Region-Id` 请求对应地域的 OSS 内网下载地址。未带地域头时曾走公网 CDN，速度明显下降。模型下载命令、测速和排障经验记录在 [DSW 部署文档](../文档/DSW部署.md)。模型、缓存和输出使用 `/tmp`，切换 CPU/GPU 实例时需核实临时目录是否共享。
 
-Tela 安装包的官方文件名不含版本，复用前靠该版本官方 SHA-256 核对。本地备用包统一改为带版本号命名：当前 `tela-linux-x86_64-v0.5.8-cu134.tar.gz`，回滚 `tela-linux-x86_64-v0.5.1.tar.gz`；启动器仍兼容旧的带空格文件名 `tela-linux-x86_64 .tar.gz`。已有包的复用规则见 [DSW 部署文档](../文档/DSW部署.md#2-放好安装包和配套代码)。
+Tela 安装包的官方文件名不含版本，复用前靠该版本官方 SHA-256 核对。本地备用包统一改为带版本号命名：当前 `tela-linux-x86_64-v0.5.25-cu134.tar.gz`，回滚 `tela-linux-x86_64-v0.5.8-cu134.tar.gz`；启动器仍兼容旧的带空格文件名 `tela-linux-x86_64 .tar.gz`。已有包的复用规则见 [DSW 部署文档](../文档/DSW部署.md#2-放好安装包和配套代码)。
 
 官方 v0.5.1 Linux 包内的 FFmpeg 动态库依赖 glibc 2.35。服务器报 `GLIBC_2.35 not found` 时先用 `getconf GNU_LIBC_VERSION` 检查基础镜像。启动器在模型下载前执行 `tela --version`，可以尽早定位运行库问题。
 
@@ -123,6 +123,16 @@ H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，�
 `bootstrap.py` 的下载和缺失检测都只遍历 `MODEL_FILES`（8 个 convrot 版权重），ModelScope 清单里多出来的文件不会被下载，`models-manifest.json` 也只记录这 8 个。所以删除清单外的模型（例如 Singularity 版 ref2va）不会触发重新下载，preflight 也不会报错。
 
 判断一个模型能不能删，先看三处：`MODEL_FILES` 清单、`models-manifest.json`、`presets/*.txt` 的 `checkpoint=`。三处都不出现，才是真正闲置。
+
+## Tela v0.5.25 升级
+
+v0.5.23 起 `/render` 默认返回 404，必须在 `tela serve` 启动参数里加 `--allow-legacy-render`。验证是否生效：`curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/render -H 'Content-Type: application/json' -d '{}'` 应为 400 而不是 404。v0.5.8 的 `serve` 只识别 `--port`、`--listen`、`--device` 和视频编码参数，未知参数会转发给引擎，所以不能给 v0.5.8 传这个开关；回滚时安装包和 Studio 代码必须一起退。
+
+`bootstrap.py` 的 `patch_presets()` 仍只修 `default.txt` 与 `anyflow2-ref2va.txt`，v0.5.25 的默认 checkpoint 名未变；`anyflow2-t2va.txt` 不写 checkpoint，保持不动。模型目录和文件名在 v0.5.23 起校验更严，社区 LoRA 不要放在非标准子目录；曲线形式 checkpoint 上的全角 AdaLN LoRA 键改为告警跳过，加载功夫 V7 等 bf16te LoRA 后要回看 `tela.log` 是否有 skip/ignored，效果异常先查这里。
+
+`step_cache` 是 `/render` 请求级参数，Studio 以 `step-cache=<模式>` 追加到 `options`，不会重启 Tela；服务端判断采样覆盖时不含它，所以 Pika Ref2VA 仍走 `default` preset。它只对 10 步以上确定性采样有效，`lcm`、`er_sde` 自动绕过，`res_2s` 会自动绕过 tea/taylor；`res_2s` 每步 2 次 NFE，耗时约为 `euler` 两倍属正常。`vae_video_dec=fp16` 需要 `models/vae/minimax_h3_video_vae_fp16.safetensors`，已在 `MODEL_FILES` 清单内。
+
+Tela `/free` 成功后进程保留、显存释放，Studio 把状态置为 `parked`，`health()` 对外映射为 `idle`；下次生成约 0.5 秒恢复，重复释放幂等。只有 `/free` 不可用或进程不存在时才回退为卸载进程，此时页面提示「已卸载 Tela 模型」。生成中调用 `/api/free` 应返回 409。
 
 ## 社区武戏档位
 

@@ -4,7 +4,7 @@
 
 Studio 前端以用户提供的 AURA（`E:\ceshi\测试trae\ai-studio`）为唯一视觉基线，完全采用其顶栏 + 左创作记录 + 中对话创作 + 右画布的布局、深色暖棕与朱红语言及组件形态；Bootstrap 与 Bootstrap Icons 本地化到 `代码/vendor/`，不依赖 CDN。右侧画布替换 AURA 的本地假渲染舞台，直接播放 H3 生成的 MP4。创作会话、草稿、收藏与消息保存在 localStorage，服务端任务队列与作品仍是唯一事实来源。浅色主题与窄屏折叠继续保留。
 
-次元创作（原无限画布）作为主入口：本地由 CLI 在启动时拉起 H3 Studio，并在渠道设置中预置本地渠道。渠道地址与 H3 页面服务默认端口 7860 对齐，默认 Key `sky-defaultjshdakl23456` 由启动器通过 `TELA_VIDEO_API_KEY` 注入，保证渠道首次即可用。已有工作区在加载渠道配置时补一条 H3 渠道，不覆盖用户已有渠道；画布退出时结束 H3 子进程，避免残留。自动启动可用 `H3_STUDIO_AUTOSTART=0` 关闭。服务器部署以次元创作为主入口（7861），H3 Studio 继续用 7860 作为视频渲染渠道；两者都通过端口服务暴露，次元创作设置 `H3_STUDIO_AUTOSTART=0` 复用已由 `start.sh` 准备的 Studio，避免绕过 Tela 安装、venv 和模型检查。Tela v0.5.8 cu134 本地备用包位于 `代码/resource/`，服务器解压到运行根目录的 `software/tela-v0.5.8/`，权重、venv、成片和日志都在同一运行根目录。
+次元创作（原无限画布）作为主入口：本地由 CLI 在启动时拉起 H3 Studio，并在渠道设置中预置本地渠道。渠道地址与 H3 页面服务默认端口 7860 对齐，默认 Key `sky-defaultjshdakl23456` 由启动器通过 `TELA_VIDEO_API_KEY` 注入，保证渠道首次即可用。已有工作区在加载渠道配置时补一条 H3 渠道，不覆盖用户已有渠道；画布退出时结束 H3 子进程，避免残留。自动启动可用 `H3_STUDIO_AUTOSTART=0` 关闭。服务器部署以次元创作为主入口（7861），H3 Studio 继续用 7860 作为视频渲染渠道；两者都通过端口服务暴露，次元创作设置 `H3_STUDIO_AUTOSTART=0` 复用已由 `start.sh` 准备的 Studio，避免绕过 Tela 安装、venv 和模型检查。Tela v0.5.25 cu134 本地备用包位于 `代码/resource/`（v0.5.8 包保留用于回滚），服务器解压到运行根目录的 `software/tela-v0.5.25/`，权重、venv、成片和日志都在同一运行根目录。
 
 Studio 网页初始选项及 API 未指定显存预算时都使用 `auto`，由 Tela 按显卡与可用显存规划；仍可手动选择 6/8/12/16GB。该默认适用于新建任务，不覆盖用户明确传入的预算。
 
@@ -32,6 +32,8 @@ Studio 要作为 New API 的海螺渠道上游，协议按官方标准而不是�
 
 New API 对上游的硬性要求决定了响应结构，改动查询接口时不能退回去：V1 创建要 `base_resp.status_code=0` 加 `task_id`，查询的 `status` 只能是 `Preparing/Queueing/Processing/Success/Fail`，成功要带 `file_id` 与 `video_width`/`video_height`（New API 按宽高字符串里的分辨率数字反推结算档位，必须返回请求档位的规范宽高，不能返回 32 对齐的本地成片尺寸，否则 512P 与 1080P 会被算成 720P），`GET /v1/files/retrieve` 的 `download_url` 必须绝对并免鉴权可 GET。V2 查询必须是 `{task:{...}}`，`status` 用 `queued/running/succeeded/failed/cancelled`，失败的 `task.error.message` 作为任务失败原因，成功时 `task.content.url` 会被调用方无鉴权下载，所以必须是签名绝对地址；结算读取 `task.resolution` 与 `task.usage` 的 `output_seconds`、`input_image_count`、`input_seconds`。两套协议都不实现 `callback_url`，调用方轮询。New API 只把 `MiniMax-H3`、`MiniMax-H3-Max` 当 V2 模型，`Highspeed`、`Lite` 会被路由到 V1。
 ## Tela 升级与 AnyFlow
+
+2026-12-20，Tela 默认版本从 v0.5.8 升级到 v0.5.25（cu134，501,399,596 字节，SHA-256 `62d5e86b...`）。升级收益是 `/free` 原地释放显存、LiteCa/Tea/Taylor 步间缓存、`res_2s` 采样器、FP16 视频 VAE 解码，以及 `/livez`、`/readyz`、`/metrics`、`--ram-budget`、`--spill-dir` 等运维能力；本地同时保留 v0.5.8 回滚包（`ab84b671...`）。v0.5.23 起 `/render` 默认关闭，Studio 仍使用这套同源本地接口，所以 `server.py` 启动 Tela 时固定带 `--allow-legacy-render`，`server.py` 与 Tela 必须一起升级；v0.5.8 的 `tela serve` 不认识该参数，回滚必须连 Studio 旧代码一起恢复，不能只换安装包。步间缓存按请求级 `step-cache=` 下发，不进入常驻 `serve` 参数，不触发重启，也不属于采样覆盖，因此不会取消 Pika/AnyFlow 的官方 preset；`res_2s` 与 `fp16` 解码则分别按采样器和 serve 参数生效。
 
 Tela 默认版本升级到 v0.5.8，选择 cu134 构建：驱动 610.43.03 满足 R580+，包体 482 MB 比 cu128 的 611 MB 小，且包含 L2 cache hint 优化。官方无后缀包名继续等同于 cu128，保留兼容；本地 `代码/resource/` 的 v0.5.1 备用包只用于回滚，不再作为默认安装源。
 

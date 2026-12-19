@@ -113,7 +113,7 @@ curl -s -X POST "http://127.0.0.1:6008/v1/videos" \
 | 项 | 版本 / 配置 |
 |---|---|
 | 操作系统 | Ubuntu 22.04（glibc ≥ 2.35） |
-| 推理框架 | Tela v0.5.8，Linux x86_64 cu134 预编译包 |
+| 推理框架 | Tela v0.5.25，Linux x86_64 cu134 预编译包 |
 | CUDA 版本 | 13.4（Tela cu134 构建自带运行时），宿主机驱动需 ≥ CUDA 12.8 |
 | Python | 3.10+（镜像内 `/root/miniconda3`） |
 | Node / pnpm | Node 22.12.0 / pnpm 12.6.0 |
