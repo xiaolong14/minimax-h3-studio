@@ -1,4 +1,4 @@
-import { Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
+import { Activity, Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -16,6 +16,7 @@ import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
 import { ConfigExternalAgent } from "./config-external-agent";
+import { ConfigH3Studio } from "./config-h3-studio";
 import { ConfigLocalProxy } from "./config-local-proxy";
 import { ConfigLocalStorage } from "./config-local-storage";
 import { ConfigObjectStorage } from "./config-object-storage";
@@ -34,6 +35,7 @@ const allTabs: SettingsTab[] = [
     { id: "builtin:object-storage", title: "对象存储", icon: <Server className="size-[18px]" />, Content: ConfigObjectStorage },
     { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
+    { id: "builtin:h3-studio", title: "系统状态", icon: <Activity className="size-[18px]" />, Content: ConfigH3Studio },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
 ].filter((tab) => !tab.hidden);
 
