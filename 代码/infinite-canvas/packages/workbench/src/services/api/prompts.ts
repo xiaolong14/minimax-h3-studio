@@ -242,3 +242,44 @@ export function formatPromptDate(value: string) {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
+
+export type PromptCacheEntry = {
+    key: string;
+    sourceId: string;
+    sourceName: string;
+    count: number;
+    bytes: number;
+    fetchedAt: number;
+    lastError: string;
+};
+
+export type PromptCacheSummary = {
+    entries: PromptCacheEntry[];
+    bytes: number;
+};
+
+/** 统计浏览器内保存的提示词来源缓存，供设置中查看与释放。 */
+export async function listPromptCache(): Promise<PromptCacheSummary> {
+    const sources = usePromptSourceStore.getState().sources;
+    const entries: PromptCacheEntry[] = [];
+    await promptCacheStore.iterate<SourceCache, void>((value, key) => {
+        if (!value || !key.startsWith("prompt-source:")) return;
+        entries.push({
+            key,
+            sourceId: value.sourceId,
+            sourceName: sources.find((source) => source.id === value.sourceId)?.name || value.sourceId,
+            count: value.items?.length ?? value.count ?? 0,
+            bytes: new Blob([JSON.stringify(value)]).size,
+            fetchedAt: value.fetchedAt || 0,
+            lastError: value.lastError || "",
+        });
+    });
+    entries.sort((a, b) => b.bytes - a.bytes);
+    return { entries, bytes: entries.reduce((total, entry) => total + entry.bytes, 0) };
+}
+
+export async function clearPromptCache() {
+    const summary = await listPromptCache();
+    await promptCacheStore.clear();
+    return { entries: summary.entries.length, bytes: summary.bytes };
+}
