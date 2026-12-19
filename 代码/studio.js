@@ -39,6 +39,18 @@
     wushu: '功夫 V7 组合', combat: '打斗 V2 组合', realism: '写实人像', camera: '运镜强化'
   };
   var COMMUNITY_PROFILES = { wushu: 1, combat: 1, realism: 1, camera: 1 };
+  // 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
+  var PROFILE_RESET_FIELDS = ['steps', 'sampler', 'cfg', 'shift', 'knots', 'lora_strength'];
+  // 各推理方案的推荐采样默认值，仅用于界面占位提示，提交留空时由服务端套用
+  var PROFILE_SAMPLING_DEFAULTS = {
+    default: { steps: 6, sampler: 'lcm', cfg: '1.0', shift: '12/3' },
+    anyflow: { steps: 4, sampler: 'euler', cfg: '1.0', shift: '12/3' },
+    base: { steps: 32, sampler: 'euler', cfg: '4.5', shift: '6/3' },
+    wushu: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' },
+    combat: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' },
+    realism: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' },
+    camera: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' }
+  };
 
   /* ---------------- 工具 ---------------- */
   function $(id) { return document.getElementById(id); }
@@ -562,6 +574,7 @@
 
   function syncInferenceControls() {
     var profile = $('quality').value;
+    var defaults = PROFILE_SAMPLING_DEFAULTS[profile] || PROFILE_SAMPLING_DEFAULTS.default;
     var checkpoint = $('checkpoint');
     var supported = state.mode === 'image' ? 'fl2va' : 'ref2va';
     checkpoint.options[0].textContent = state.mode === 'references' ? '自动（Ref2VA）' : '自动（FL2VA）';
@@ -569,14 +582,23 @@
       option.disabled = Boolean(option.value) && state.mode !== 'text' && option.value !== supported;
     });
     if (checkpoint.selectedOptions[0] && checkpoint.selectedOptions[0].disabled) checkpoint.value = '';
-    $('steps').placeholder = { default: '默认 6', anyflow: '默认 4', base: '默认 32' }[profile] ||
-      (COMMUNITY_PROFILES[profile] ? '默认 25' : '方案默认');
+    $('steps').placeholder = '默认 ' + defaults.steps;
+    $('sampler').options[0].textContent = '方案默认（' + defaults.sampler + '）';
+    $('cfg').placeholder = '默认 ' + defaults.cfg;
+    $('shift').placeholder = '默认 ' + defaults.shift;
     var loraStrength = $('lora_strength');
     loraStrength.disabled = profile === 'base';
     loraStrength.placeholder = COMMUNITY_PROFILES[profile] ? '组合倍率 1' : '默认 1';
     loraStrength.title = COMMUNITY_PROFILES[profile]
       ? '作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。'
       : '决定适配权重对主模型的影响。';
+  }
+
+  /** 清空手动调整过的采样参数，让切换后的推理方案使用推荐默认值 */
+  function resetProfileOverrides() {
+    PROFILE_RESET_FIELDS.forEach(function (fieldId) {
+      $(fieldId).value = '';
+    });
   }
 
   /** 从表单收集草稿 */
@@ -2331,6 +2353,7 @@
         if (id === 'audio') updateAudioControls();
         if (id === 'quality') {
           delete $('quality').dataset.legacyAnyflow;
+          resetProfileOverrides();
           syncInferenceControls();
         }
         syncUiSelectLabels();

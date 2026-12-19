@@ -2,6 +2,8 @@
 
 ## Tela × MiniMax H3
 
+2026-12-20，Studio 网页和次元创作视频设置面板改为切换推理方案时自动清空已填的步数、采样器、CFG、shift、自定义噪声表和 LoRA 强度，输入框占位提示按方案显示推荐值（皮卡 LCM 6 步、AnyFlow Euler 4 步、原版 H3 Euler 32 步/CFG 4.5/shift 6/3、社区档位 Euler 25 步/CFG 1.0/shift 12/3）；留空提交由服务端按方案套用默认值，主模型、VAE 编解码、CRF、像素格式等通用设置不变。次元创作画布视频节点通过批量更新单次提交画布事务，创作页与 Agent 生成卡片走原有逐项更新。本地 `node --check 代码/studio.js` 通过；次元创作按规范未做语法/构建检查，未在浏览器实测。已本地提交，未推送。
+
 2026-12-17，Studio 推理方案按用途分为「文戏快速」（皮卡文戏快速 6 步、AnyFlow 2.0 4 步）与「武戏」（原版 H3 32 步、功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，后四个为 25 步社区档位），定义集中在 `代码/inference_profiles.py`。社区档位默认 `euler`、25 步、`cfg 1.0`、`shift 12/3`，LoRA 以 `--lora <文件>:<强度>:fold` 加载，`lora_strength` 是整组倍率，总权重上限 1.65；触发词只在发给 Tela 的请求副本里自动补到提示词开头，作品配方保持原文。功夫 V7 组合使用全量 FL2VA/Ref2VA 主模型，其余档位沿用剪枝主模型。社区权重不随项目下载，文件清单、字节数、许可证和带进度/断点的下载命令在《武戏社区模型下载指南》；自检新增 `models_community`（silent warn），提交前仅当所选档位缺文件时拦截。Studio 页面、次元创作、README、DSW/仙宫云部署文档已同步，`脚本/package-update.ps1` 白名单加入 `inference_profiles.py`。本地 `py_compile`、`node --check` 与 Python 模拟测试（参数解析、Tela 启动参数、触发词、自检与拦截）通过；社区权重只经作者在 ComfyUI 验证，尚未在真实 GPU 用 Tela v0.5.8 加载出片，次元创作改动按规范未做语法/构建检查。已提交 `add99a6` 并推送到 origin/main，尚未部署到云端实例。
 
 2026-12-17，用本地协议测试服务按 GitHub New API（QuantumNous/new-api）`plugins/tasks/hailuo/plugin.js` 的上下游钩子复核 Studio 海螺协议：V1 九个模型与 V2 `MiniMax-H3`、`MiniMax-H3-Max` 的提交、轮询、成功结算、取片/无鉴权下载和错误路径全部通过。修正 V1 查询成功返回的 `video_width`/`video_height`：New API 以宽高字符串包含的分辨率数字反推结算档位，原先返回 32 对齐的成片尺寸会把 512P（864×480）与 1080P（1920×1088）都算成 720P；现按请求档位返回规范宽高（512P 910×512、720P 1280×720、768P 1366×768、1080P 1920×1080），实际成片尺寸不变。真实 New API 进程调用与 GPU 成片仍需部署后验收。

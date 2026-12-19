@@ -23,6 +23,18 @@ const h3Samplers: [string, string][] = [["", "方案默认"], ...[
     "lcm", "euler", "piflow", "euler_ancestral", "res_multistep",
     "dpmpp_2m", "dpmpp_2m_sde", "er_sde", "dpmpp_3m_sde",
 ].map((name): [string, string] => [name, name])];
+// 各推理方案的推荐采样默认值，仅用于界面占位提示，留空时由 Studio 按方案套用
+const h3ProfileDefaults: Record<string, { steps: number; sampler: string; cfg: string; shift: string }> = {
+    pika: { steps: 6, sampler: "lcm", cfg: "1.0", shift: "12/3" },
+    anyflow: { steps: 4, sampler: "euler", cfg: "1.0", shift: "12/3" },
+    base: { steps: 32, sampler: "euler", cfg: "4.5", shift: "6/3" },
+    wushu: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
+    combat: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
+    realism: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
+    camera: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
+};
+// 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
+const h3ProfileResetKeys = ["h3Steps", "h3Sampler", "h3Cfg", "h3Shift", "h3Knots", "h3LoraStrength"] as const;
 
 export const videoResolutionOptions = resolutionOptions.map((item) => ({ value: item.value, label: item.label }));
 export const videoSizeOptions = videoRatioOptions.map((item) => ({ value: item.value, label: item.value === "auto" ? "自动" : item.value }));
@@ -32,19 +44,31 @@ type VideoSettingsPanelProps = {
     config: AiConfig;
     model?: string;
     onConfigChange: (key: keyof H3VideoSettings | "vquality" | "videoSize" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoMode", value: string) => void;
+    /** 一次写回多个 H3 参数；画布节点用它保证切换方案只提交一次画布事务 */
+    onConfigBatchChange?: (changes: Partial<Record<keyof H3VideoSettings, string>>) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
 };
 
-export function VideoSettingsPanel({ config, model, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
+export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatchChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
     const h3Mode = getH3VideoMode(config, model);
     const h3Profile = config.h3Inference || (config.h3Quality === "anyflow" ? "anyflow" : "pika");
     const communityProfile = ["wushu", "combat", "realism", "camera"].includes(h3Profile);
-    const h3ProfileSteps: Record<string, number> = { anyflow: 4, base: 32, wushu: 25, combat: 25, realism: 25, camera: 25 };
-    const defaultH3Steps = h3ProfileSteps[h3Profile] ?? (!config.h3Inference && config.h3Quality === "high" ? 8 : 6);
+    const profileDefaults = h3ProfileDefaults[h3Profile] ?? h3ProfileDefaults.pika;
+    const defaultH3Steps = h3Profile === "pika" && !config.h3Inference && config.h3Quality === "high" ? 8 : profileDefaults.steps;
+    const samplerOptions: [string, string][] = [["", `方案默认（${profileDefaults.sampler}）`], ...h3Samplers.slice(1)];
     const h3Value = (key: H3InferenceKey) => config[key] ?? "";
     const updateH3Value = (key: H3InferenceKey) => (value: string) => onConfigChange(key, value);
+    const changeH3Profile = (value: string) => {
+        const changes: Partial<Record<keyof H3VideoSettings, string>> = { h3Inference: value };
+        for (const key of h3ProfileResetKeys) changes[key] = "";
+        if (onConfigBatchChange) {
+            onConfigBatchChange(changes);
+            return;
+        }
+        for (const [key, changed] of Object.entries(changes)) onConfigChange(key as keyof H3VideoSettings, changed ?? "");
+    };
     const range = h3Mode ? H3_VIDEO_SECONDS : videoSecondsRange;
     const seconds = Number(clampVideoSeconds(config.videoSeconds || "6", range));
     const videoMode = normalizeVideoModeValue(config.videoMode);
@@ -128,8 +152,8 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                                     ["base", "原版 H3 32 步"], ["wushu", "功夫 V7 25 步"], ["combat", "打斗 V2 25 步"],
                                     ["realism", "写实人像 25 步"], ["camera", "运镜强化 25 步"],
                                 ]}
-                                help="文戏快速档用较少步数出片：皮卡快速、AnyFlow；武戏档包括原版 H3 和社区组合（功夫 V7、打斗 V2、写实人像、运镜强化），社区权重需在 Studio 按《武戏社区模型下载指南》下载。"
-                                onChange={updateH3Value("h3Inference")} />
+                                help="文戏快速档用较少步数出片：皮卡快速、AnyFlow；武戏档包括原版 H3 和社区组合（功夫 V7、打斗 V2、写实人像、运镜强化），社区权重需在 Studio 按《武戏社区模型下载指南》下载。切换推理方案会清空已填的采样参数，改用新方案推荐默认值。"
+                                onChange={changeH3Profile} />
                             <H3Input label="采样步数" value={h3Value("h3Steps")} type="number" min={1} placeholder={`默认 ${defaultH3Steps}`}
                                 help="主模型更新潜变量的次数。留空使用方案默认调度。"
                                 onChange={updateH3Value("h3Steps")} />
@@ -156,11 +180,11 @@ export function VideoSettingsPanel({ config, model, onConfigChange, theme, showT
                         <details className="mt-3 border-t pt-2">
                             <summary className="cursor-pointer text-xs">采样、编码与输出</summary>
                             <div className="mt-2 grid grid-cols-2 gap-3">
-                                <H3Select label="采样器" value={h3Value("h3Sampler")} options={h3Samplers}
+                                <H3Select label="采样器" value={h3Value("h3Sampler")} options={samplerOptions}
                                     help="决定每一步如何用主模型的预测更新潜变量。" onChange={updateH3Value("h3Sampler")} />
-                                <H3Input label="提示词引导 CFG" type="number" min={0} step="any" value={h3Value("h3Cfg")} placeholder="方案默认"
+                                <H3Input label="提示词引导 CFG" type="number" min={0} step="any" value={h3Value("h3Cfg")} placeholder={`默认 ${profileDefaults.cfg}`}
                                     help="提高数值会加强提示词引导，过高也可能损伤自然度。" onChange={updateH3Value("h3Cfg")} />
-                                <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder="例如 12/3"
+                                <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder={`默认 ${profileDefaults.shift}`}
                                     help="分别改变视频和音频在采样各步的噪声分布。" onChange={updateH3Value("h3Shift")} />
                                 {h3Profile !== "base" && <H3Input label="LoRA 强度" type="number" step="any" value={h3Value("h3LoraStrength")} placeholder={communityProfile ? "组合倍率 1" : "默认 1"}
                                     help={communityProfile ? "作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。" : "控制适配权重对主模型的影响，通常保持训练时使用的 1.0。"} onChange={updateH3Value("h3LoraStrength")} />}
