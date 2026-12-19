@@ -112,6 +112,8 @@ H3 Studio 的"缺依赖就要退出"做法会让用户连页面都看不到，�
 
 海螺原生协议上线后的自检顺序：先测无鉴权（应 HTTP 200 + `base_resp.status_code=1004`）、再测缺参（200 + 2013）、再提交真实任务，最后用返回的 `download_url` 走一遍签名下载（不带 Bearer，MP4 头 `ftypisom`），并确认篡改 `token` 返回 401。
 
+本地 CLI 的 `/api/network` 代理会把上游 >=400 的响应正文统一替换为通用 `NETWORK_REQUEST_FAILED`，只保留原状态码；次元创作调用 H3 Studio 时，`/api/free` 的忙碌 409 等业务提示要按 `response.status` 映射，不能依赖上游错误正文。代理请求头白名单不含 `Cookie`，所以经代理请求 Studio `/api/video-config` 得到的 `cookies` 为空属正常现象。
+
 ## 模型瘦身与平台只读层
 
 仙宫云实例的模型不在根分区，而是 `/.xgcos/.links/<UUID>` 下的只读挂载层（每个文件一个 zfs 或 ext4 dataset，`ro` 挂载），`runtime/models` 里只有软链。`du -sh /.xgcos/.links` 会显示双份（带 `.safetensors` 后缀与纯 UUID 各一份），真实体积要按单份算，别把 210G 当成模型总量。

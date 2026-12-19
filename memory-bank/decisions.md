@@ -20,6 +20,10 @@ Studio 与视频 API 共用推理方案和参数校验。默认 Pika FL2VA 使�
 
 Studio 首次启动以用户指定的 `sky-defaultjshdakl23456` 初始化该仙宫云实例的 API Key，并按当前实例 ID 持久保存。用户可在 API 接入面板随机轮换，旧 Key 即刻失效，后续重启沿用新值。面板通过同源请求读取完整 Cookie 请求头，支持 HttpOnly Cookie，只在响应和当前页面内展示，不写入文件和日志。参考 `qwen3-tts-service` 的 `/api/credentials`。访问页面的人可查看和轮换实例 Key，因此面板需位于受控实例入口之后。见 [配套资产 README 的 API 接入](../README.md#在-studio-复制接入配置)。
 
+次元创作读取 H3 Studio 运行状态和释放显存统一走现有 NetworkAdapter，不给 Studio 增加宽松 CORS；纯 Web 模式只说明跨域限制，并按当前渠道配置提供 API 参数复制。复制 API 配置与 Studio「复制配置」格式一致，界面只显示 Key 尾号并提示含密钥请妥善保管；通过本地代理读取 `/api/video-config` 拿不到浏览器 Cookie 时显示「无」，不伪造 Cookie。设置「本地存储」浏览分类内容只通过 StorageInspectionAdapter 与已有预览，提示词缓存位于浏览器本地存储，由设置页单独统计和清除，清除后刷新提示词查询缓存。
+
+切换 H3 海螺视频模型（文生、图生、多参考）时清空 `H3_INFERENCE_FIELDS` 中的全部方案参数（含推理方案、步数、采样器、CFG、shift、噪声表、LoRA、主模型、VAE、CRF、像素格式），推理方案默认选中皮卡快速；用户选定的时长、分辨率、尺寸、声音、随机种子和显存预算保持不变。
+
 「暗色放映室」的作品库读取网页和 API Key 任务。复用把旧任务的提示词、生成参数和仍存在的素材载入创作页，随后提交会分配新的任务编号和输出文件。API 输出使用 `video_<job_id>.mp4`，网页媒体接口、单条下载和批量下载均允许该文件名。多参考详情按 `payload.refs` 的原始顺序展示素材，并给出 `Picture N`、`Video N` 和外部音频标签。历史记录缺少显示名称时回退到文件标识。记录保留时，页面会明确标出已清理的素材或成片。参见 [配套资产 README](../README.md#创作任务与作品复用)。
 
 ## 海螺协议与 New API 对接
