@@ -10,6 +10,7 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { h3ModelSwitchPatch } from "@workbench/lib/h3-video";
 import { selectableModelsByCapability, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { clampVideoSeconds, computeMediaSize, computeVideoSize } from "@workbench/lib/media-size";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
@@ -133,7 +134,11 @@ export function CreateAgentGenerationCard({ item, config, log, actions, onConfir
                 {compact ? (item.status === "rejected" ? <p className="text-xs text-muted-foreground">已拒绝这张生成卡片，等 Agent 调整后续操作。</p> : null) : <>
                 <div className="flex flex-wrap items-center gap-2">
                     <ModelPicker config={config} value={panelConfig[meta.modelKey]} capability={meta.capability} className="max-w-[220px]"
-                        onChange={(model) => update(meta.modelKey, model)} onMissingConfig={() => openConfigDialog(true, "builtin:channels")} />
+                        onChange={(model) => {
+                            if (kind !== "video") return update(meta.modelKey, model);
+                            const patch = h3ModelSwitchPatch(panelConfig, panelConfig.videoModel || panelConfig.model, model);
+                            setValues((current) => ({ ...current, videoModel: model, ...(patch ?? {}) }));
+                        }} onMissingConfig={() => openConfigDialog(true, "builtin:channels")} />
                     <Popover>
                         <PopoverTrigger asChild>
                             <Button type="button" variant="outline" className="h-8 min-w-0 rounded-full px-3 font-normal">

@@ -11,6 +11,7 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { defaultConfig, getH3VideoMode, resolveModelForCapability, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { computeMediaSize, inferMediaScale } from "@workbench/lib/media-size";
+import { h3ModelSwitchPatch } from "@workbench/lib/h3-video";
 import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { CanvasImageSettingsPopover } from "./canvas-image-settings-popover";
@@ -137,7 +138,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                         </>
                     ) : mode === "video" ? (
                         <>
-                            <ModelPicker config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability="video" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
+                            <ModelPicker config={config} value={config.model} onChange={(model) => {
+                                const patch = h3ModelSwitchPatch(config, config.model, model);
+                                onConfigChange(node.id, patch ? { model, ...patch } : { model });
+                            }} capability="video" onMissingConfig={() => openConfigDialog(true)} className="max-w-[190px]" />
                             <CanvasVideoSettingsPopover config={config} buttonClassName="!h-10 !max-w-[220px] !justify-start !rounded-full !px-3" onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))} onConfigBatchChange={(changes) => onConfigChange(node.id, changes as Partial<CanvasNodeData["metadata"]>)} />
                         </>
                     ) : mode === "audio" ? (

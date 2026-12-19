@@ -1,6 +1,7 @@
 import { BookOpen, FolderPlus, LoaderCircle, Music2, Plus, Send, SlidersHorizontal, Square, Video, X } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
+import { H3_INFERENCE_KEYS } from "@infinite-canvas/shared/model-execution";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
@@ -14,6 +15,7 @@ import { ModelPicker } from "@workbench/components/model-picker";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@workbench/components/video-settings-panel";
 import { audioFormatLabel, audioSpeedLabel, audioVoiceLabel } from "@workbench/lib/audio-generation";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
+import { h3ModelSwitchPatch } from "@workbench/lib/h3-video";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { getH3VideoMode, type AiConfig } from "@workbench/stores/use-config-store";
 import type { CreateReference } from "@workbench/types/media";
@@ -148,7 +150,12 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         config={config}
                         value={type === "agent" ? config.textModel : config[modelKey] || config.model}
                         capability={type === "agent" ? "text" : type}
-                        onChange={(model) => updateConfig(modelKey, model)}
+                        onChange={(model) => {
+                            if (type !== "video") return updateConfig(modelKey, model);
+                            updateConfig("videoModel", model);
+                            const patch = h3ModelSwitchPatch(config, config.videoModel || config.model, model);
+                            if (patch) for (const key of H3_INFERENCE_KEYS) updateConfig(key, patch[key]);
+                        }}
                         className="min-w-0 flex-1 sm:max-w-[220px] sm:min-w-[9rem] sm:flex-none"
                         onMissingConfig={() => openConfigDialog(false)}
                     />
