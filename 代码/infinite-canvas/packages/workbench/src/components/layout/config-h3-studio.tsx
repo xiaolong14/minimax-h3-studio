@@ -89,7 +89,7 @@ export function ConfigH3Studio({ signal }: { signal: AbortSignal }) {
     }
 
     const effectiveApi = apiConfig ?? fallbackH3StudioApiConfig(target);
-    const canCopy = Boolean(apiConfig);
+    const canCopy = Boolean(apiConfig?.key.trim());
     const stateText = health?.state ? stateLabels[health.state] ?? health.state : "未知";
     const releaseHint = !health ? "" : health.state === "idle" ? "当前未加载模型" : health.state === "ready" ? "释放后下次生成需要重新加载模型" : "模型加载或生成中，完成后可释放";
     const canRelease = health?.state === "ready" && !freeing && !loading;
