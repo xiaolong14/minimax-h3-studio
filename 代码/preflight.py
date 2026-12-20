@@ -24,9 +24,9 @@ from pathlib import Path
 import applog
 from inference_profiles import (
     COMMUNITY_PROFILES,
-    COMMUNITY_SAMPLING,
     community_missing_by_profile,
     missing_community_files,
+    profile_sampling,
 )
 
 LOG = applog.Log("preflight")
@@ -83,11 +83,11 @@ OPTIONAL_MODEL_SPECS = (
 
 MODE_LABELS = {"text": "文生视频", "image": "图生视频", "references": "多参考生成"}
 PROFILE_LABELS = {
-    "default": "皮卡文戏快速（6 步）",
+    "default": f"皮卡文戏快速（{profile_sampling('pika')['steps']} 步）",
     "high": "Pika 8 步",
-    "anyflow": "AnyFlow 2.0（4 步）",
-    "base": "原版 H3（32 步）",
-    **{name: f"{spec['label']}（{COMMUNITY_SAMPLING['steps']} 步）" for name, spec in COMMUNITY_PROFILES.items()},
+    "anyflow": f"AnyFlow 2.0（{profile_sampling('anyflow')['steps']} 步）",
+    "base": f"原版 H3（{profile_sampling('base')['steps']} 步）",
+    **{name: f"{spec['label']}（{profile_sampling(name)['steps']} 步）" for name, spec in COMMUNITY_PROFILES.items()},
 }
 
 REQUIRED_VENDOR = (

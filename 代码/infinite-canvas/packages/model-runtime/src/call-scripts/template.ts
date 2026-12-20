@@ -29,7 +29,7 @@ const optionDocs: Record<ModelCapability, string[]> = {
         "@param {string|undefined} params.options.h3LoraStrength H3 Studio LoRA 强度",
         "@param {string|undefined} params.options.h3VaeVideoEnc H3 Studio 视频 VAE 编码：int8、fp16",
         "@param {string|undefined} params.options.h3VaeVideoDec H3 Studio 视频 VAE 解码：int8、int8:bf16、int4、fp16",
-        "@param {string|undefined} params.options.h3StepCache H3 Studio 步间缓存：off、liteca、tea、taylor",
+        "@param {string|undefined} params.options.h3StepCache H3 Studio 步间缓存：off、liteca、tea、taylor；留空时原版 H3 与社区武戏档位默认 liteca",
         "@param {string|undefined} params.options.h3Crf H3 Studio H.264 压缩质量，0–51",
         "@param {string|undefined} params.options.h3PixFmt H3 Studio MP4 像素格式：yuv420p、yuv444p",
         "@param {string|undefined} params.options.h3Seed H3 Studio 随机种子，-1 表示随机",

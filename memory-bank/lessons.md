@@ -132,6 +132,8 @@ v0.5.23 起 `/render` 默认返回 404，必须在 `tela serve` 启动参数里�
 
 `step_cache` 是 `/render` 请求级参数，Studio 以 `step-cache=<模式>` 追加到 `options`，不会重启 Tela；服务端判断采样覆盖时不含它，所以 Pika Ref2VA 仍走 `default` preset。它只对 10 步以上确定性采样有效，`lcm`、`er_sde` 自动绕过，`res_2s` 会自动绕过 tea/taylor；`res_2s` 每步 2 次 NFE，耗时约为 `euler` 两倍属正常。`vae_video_dec=fp16` 需要 `models/vae/minimax_h3_video_vae_fp16.safetensors`，已在 `MODEL_FILES` 清单内。
 
+把「留空套用方案默认」扩展到请求级选项时，要区分三态：留空按方案推荐、显式 `off` 关闭、显式其他值优先。服务端用 `effective_step_cache()` 返回空字符串表示不发送 `step-cache=`，否则 `off` 会被当成真值发送；同时把实际生效值写入 `[生成开始]` 日志的 `步缓存 <模式>` 与结果 `result.step_cache`（未发送时记为 `off`），云端验收时 `recipe.inference_options` 里没有 `step_cache` 而 `result.step_cache=liteca` 正是留空默认生效的证据。原版 H3 与社区武戏档位留空时默认 `liteca`，文戏快速档留空不发送；显式 `off` 才发 `step-cache=off`。单独验证 `res_2s` 等采样器时要显式写 `"step_cache":"off"`，否则原版 H3 默认带的 LiteCa 会混进对比。
+
 Tela `/free` 成功后进程保留、显存释放，Studio 把状态置为 `parked`，`health()` 对外映射为 `idle`；下次生成约 0.5 秒恢复，重复释放幂等。只有 `/free` 不可用或进程不存在时才回退为卸载进程，此时页面提示「已卸载 Tela 模型」。生成中调用 `/api/free` 应返回 409。
 
 ## 社区武戏档位

@@ -24,15 +24,17 @@ const h3Samplers: [string, string][] = [["", "方案默认"], ...[
     "dpmpp_2m", "dpmpp_2m_sde", "er_sde", "dpmpp_3m_sde",
 ].map((name): [string, string] => [name, name])];
 // 各推理方案的推荐采样默认值，仅用于界面占位提示，留空时由 Studio 按方案套用
-const h3ProfileDefaults: Record<string, { steps: number; sampler: string; cfg: string; shift: string }> = {
+// 原版 H3 与社区武戏档位默认开启 LiteCa 步间缓存，选「关闭」（off）可停用
+const h3ProfileDefaults: Record<string, { steps: number; sampler: string; cfg: string; shift: string; stepCache?: string }> = {
     pika: { steps: 6, sampler: "lcm", cfg: "1.0", shift: "12/3" },
     anyflow: { steps: 4, sampler: "euler", cfg: "1.0", shift: "12/3" },
-    base: { steps: 32, sampler: "euler", cfg: "4.5", shift: "6/3" },
-    wushu: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
-    combat: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
-    realism: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
-    camera: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3" },
+    base: { steps: 32, sampler: "euler", cfg: "4.5", shift: "6/3", stepCache: "liteca" },
+    wushu: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
+    combat: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
+    realism: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
+    camera: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
 };
+const h3StepCacheNames: Record<string, string> = { liteca: "LiteCa", tea: "Tea", taylor: "Taylor" };
 // 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
 const h3ProfileResetKeys = ["h3Steps", "h3Sampler", "h3Cfg", "h3Shift", "h3Knots", "h3LoraStrength", "h3StepCache"] as const;
 
@@ -56,6 +58,7 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
     const h3Profile = config.h3Inference || (config.h3Quality === "anyflow" ? "anyflow" : "pika");
     const communityProfile = ["wushu", "combat", "realism", "camera"].includes(h3Profile);
     const profileDefaults = h3ProfileDefaults[h3Profile] ?? h3ProfileDefaults.pika;
+    const recommendedStepCache = profileDefaults.stepCache;
     const defaultH3Steps = h3Profile === "pika" && !config.h3Inference && config.h3Quality === "high" ? 8 : profileDefaults.steps;
     const samplerOptions: [string, string][] = [["", `方案默认（${profileDefaults.sampler}）`], ...h3Samplers.slice(1)];
     const h3Value = (key: H3InferenceKey) => config[key] ?? "";
@@ -183,8 +186,8 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                                 <H3Select label="采样器" value={h3Value("h3Sampler")} options={samplerOptions}
                                     help="决定每一步如何用主模型的预测更新潜变量。" onChange={updateH3Value("h3Sampler")} />
                                 <H3Select label="步间缓存" value={h3Value("h3StepCache")}
-                                    options={[["", "默认（关闭）"], ["liteca", "LiteCa（25/32 步推荐）"], ["tea", "Tea"], ["taylor", "Taylor"]]}
-                                    help="复用相邻采样步的结果提速。仅对 10 步以上的确定性采样生效，如原版 H3 32 步和社区 25 步 Euler；少步蒸馏方案会自动跳过。" onChange={updateH3Value("h3StepCache")} />
+                                    options={[["", recommendedStepCache ? `方案默认（${h3StepCacheNames[recommendedStepCache] ?? recommendedStepCache}）` : "默认（关闭）"], ["off", "关闭"], ["liteca", "LiteCa（25/32 步推荐）"], ["tea", "Tea"], ["taylor", "Taylor"]]}
+                                    help={recommendedStepCache ? "复用相邻采样步的结果提速。原版 H3 与社区武戏档位默认用 LiteCa，选「关闭」可停用；仅对 10 步以上的确定性采样生效。" : "复用相邻采样步的结果提速。仅对 10 步以上的确定性采样生效，如原版 H3 32 步和社区 25 步 Euler；少步蒸馏方案会自动跳过。"} onChange={updateH3Value("h3StepCache")} />
                                 <H3Input label="提示词引导 CFG" type="number" min={0} step="any" value={h3Value("h3Cfg")} placeholder={`默认 ${profileDefaults.cfg}`}
                                     help="提高数值会加强提示词引导，过高也可能损伤自然度。" onChange={updateH3Value("h3Cfg")} />
                                 <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder={`默认 ${profileDefaults.shift}`}
@@ -207,6 +210,7 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                             <summary className="cursor-pointer">LoRA 和预设说明</summary>
                             <p className="mt-2">LoRA 是叠加到 H3 主模型上的适配权重。文戏快速档用较少步数出片：皮卡快速 6 步、AnyFlow 4 步；原版 H3 直接用主模型。</p>
                             <p className="mt-2">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时自动把触发词补到提示词开头。社区权重需按《武戏社区模型下载指南》在 Studio 手动下载。</p>
+                            <p className="mt-2">原版 H3 与社区武戏档位默认启用 LiteCa 步间缓存，可在「步间缓存」里选「关闭」停用；文戏快速档默认关闭。</p>
                             <p className="mt-2">预设会一起选定适配权重和采样默认值。你可以覆盖步数或解码精度。例如，多参考用 Ref2VA，选 AnyFlow、6 步和 INT8 解码。</p>
                         </details>
                     </details>

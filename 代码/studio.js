@@ -34,6 +34,7 @@
   var MAX_PIXELS = 1920 * 1088;
   var MAX_UPLOAD = 20 * 1024 * 1024;
   var UI_SELECTS = ['size', 'duration', 'quality', 'vramBudget', 'audio', 'libraryMode', 'libraryOrder'];
+  // 推理方案显示名称与社区档位标记：首屏兜底，读取 /api/inference-profiles 后按服务端元数据更新
   var INFERENCE_NAMES = {
     default: '皮卡文戏快速', pika: '皮卡文戏快速', anyflow: 'AnyFlow 2.0', base: '原版 H3',
     wushu: '功夫 V7 组合', combat: '打斗 V2 组合', realism: '写实人像', camera: '运镜强化'
@@ -41,16 +42,9 @@
   var COMMUNITY_PROFILES = { wushu: 1, combat: 1, realism: 1, camera: 1 };
   // 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
   var PROFILE_RESET_FIELDS = ['steps', 'sampler', 'cfg', 'shift', 'knots', 'lora_strength', 'step_cache'];
-  // 各推理方案的推荐采样默认值，仅用于界面占位提示，提交留空时由服务端套用
-  var PROFILE_SAMPLING_DEFAULTS = {
-    default: { steps: 6, sampler: 'lcm', cfg: '1.0', shift: '12/3' },
-    anyflow: { steps: 4, sampler: 'euler', cfg: '1.0', shift: '12/3' },
-    base: { steps: 32, sampler: 'euler', cfg: '4.5', shift: '6/3' },
-    wushu: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' },
-    combat: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' },
-    realism: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' },
-    camera: { steps: 25, sampler: 'euler', cfg: '1.0', shift: '12/3' }
-  };
+  // 服务端 inference_profiles.py 提供的方案元数据：分组、名称、默认采样和步间缓存推荐
+  var profileMeta = null;
+  var STEP_CACHE_NAMES = { liteca: 'LiteCa', tea: 'Tea', taylor: 'Taylor' };
 
   /* ---------------- 工具 ---------------- */
   function $(id) { return document.getElementById(id); }
@@ -572,9 +566,53 @@
     return options;
   }
 
+  /** 方案元数据条目：quality 的 default 按服务端给出的别名对应皮卡方案 */
+  function profileEntry(profile) {
+    if (!profileMeta || !profileMeta.profiles) return null;
+    var id = (profileMeta.aliases && profileMeta.aliases[profile]) || profile;
+    return profileMeta.profiles[id] || null;
+  }
+
+  /** 用服务端方案元数据重建推理下拉，并同步名称与社区档位标记 */
+  function applyProfileMetadata(meta) {
+    if (!meta || !meta.groups || !meta.profiles) return;
+    profileMeta = meta;
+    Object.keys(meta.profiles).forEach(function (id) {
+      var entry = meta.profiles[id] || {};
+      if (entry.label) INFERENCE_NAMES[id] = entry.label;
+      if (entry.community) COMMUNITY_PROFILES[id] = 1;
+    });
+    var select = $('quality');
+    var chosen = select.value;
+    select.replaceChildren();
+    meta.groups.forEach(function (group) {
+      var optgroup = document.createElement('optgroup');
+      optgroup.label = group.label || '';
+      (group.options || []).forEach(function (option) {
+        var item = document.createElement('option');
+        item.value = option.value;
+        item.textContent = option.label;
+        optgroup.append(item);
+      });
+      select.append(optgroup);
+    });
+    var values = Array.from(select.options).map(function (option) { return option.value; });
+    select.value = values.indexOf(chosen) >= 0 ? chosen : (values[0] || 'default');
+    buildUiSelects();
+    syncInferenceControls();
+    saveDraft();
+  }
+
+  /** 读取推理方案元数据；失败时保持 index.html 的静态选项与文案 */
+  async function loadProfileMetadata() {
+    try {
+      applyProfileMetadata(await api('/api/inference-profiles', { cache: 'no-store', signal: AbortSignal.timeout(8000) }));
+    } catch (error) { /* 页面照常可用 */ }
+  }
+
   function syncInferenceControls() {
     var profile = $('quality').value;
-    var defaults = PROFILE_SAMPLING_DEFAULTS[profile] || PROFILE_SAMPLING_DEFAULTS.default;
+    var entry = profileEntry(profile);
     var checkpoint = $('checkpoint');
     var supported = state.mode === 'image' ? 'fl2va' : 'ref2va';
     checkpoint.options[0].textContent = state.mode === 'references' ? '自动（Ref2VA）' : '自动（FL2VA）';
@@ -582,10 +620,17 @@
       option.disabled = Boolean(option.value) && state.mode !== 'text' && option.value !== supported;
     });
     if (checkpoint.selectedOptions[0] && checkpoint.selectedOptions[0].disabled) checkpoint.value = '';
-    $('steps').placeholder = '默认 ' + defaults.steps;
-    $('sampler').options[0].textContent = '方案默认（' + defaults.sampler + '）';
-    $('cfg').placeholder = '默认 ' + defaults.cfg;
-    $('shift').placeholder = '默认 ' + defaults.shift;
+    if (entry && entry.sampling) {
+      var defaults = entry.sampling;
+      $('steps').placeholder = '默认 ' + defaults.steps;
+      $('sampler').options[0].textContent = '方案默认（' + defaults.sampler + '）';
+      $('cfg').placeholder = '默认 ' + defaults.cfg;
+      $('shift').placeholder = '默认 ' + defaults.shift;
+      var cache = defaults.step_cache;
+      $('step_cache').options[0].textContent = cache && cache !== 'off'
+        ? '方案默认（' + (STEP_CACHE_NAMES[cache] || cache) + '）'
+        : '默认（关闭）';
+    }
     var loraStrength = $('lora_strength');
     loraStrength.disabled = profile === 'base';
     loraStrength.placeholder = COMMUNITY_PROFILES[profile] ? '组合倍率 1' : '默认 1';
@@ -2670,6 +2715,7 @@
     renderFilmstrip();
     setView('chat');
     bindEvents();
+    loadProfileMetadata();
     refreshHealth();
     pollActive();
     window.setInterval(pollActive, 2000);

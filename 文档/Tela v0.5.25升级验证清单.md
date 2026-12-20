@@ -1,8 +1,8 @@
 # Tela v0.5.25 升级验证清单
 
-本清单用于把升级后的项目部署到云端 GPU 实例后逐项验收。本地环境没有 GPU，只完成了 Python 语法编译、`node --check` 和 46 项模拟逻辑检查；真实出片、显存释放、采样器与步间缓存效果必须在云端确认。
+本清单用于把升级后的项目部署到云端 GPU 实例后逐项验收。本地环境没有 GPU，只完成了 Python 语法编译、`node --check` 和 72 项模拟逻辑检查；真实出片、显存释放、采样器与步间缓存效果必须在云端确认。
 
-- 适用版本：Tela v0.5.25（cu134 预编译包）、Studio 配套代码（含 `--allow-legacy-render`、`res_2s`、FP16 视频 VAE 解码、`step_cache`、`/free` 原地释放）、次元创作新增的视频设置项。
+- 适用版本：Tela v0.5.25（cu134 预编译包）、Studio 配套代码（含 `--allow-legacy-render`、`res_2s`、FP16 视频 VAE 解码、`step_cache`、`/free` 原地释放、武戏档位默认 LiteCa 步间缓存）、次元创作新增的视频设置项。
 - 建议顺序：先完成第一至五节的部署与启动检查，再按 P0 → P1 → P2 跑用例；P0 全部通过才算升级可用。
 - 每条用例都要记录：任务 `job_id`、最终 `state`、`result.wall_ms`/`result.dit_ms`、控制台观察（或截图）、异常时 `logs/studio.log` 与 `logs/tela.log` 末尾。
 
@@ -342,9 +342,15 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"base"}'
 ```
 
-- [ ] 任务完成；`studio.log` 有 `base · 32 步`。
-- [ ] 最新 `启动推理服务` args 含 `--steps 32 --sampler euler --cfg 4.5 --shift 6/3`，且不含任何 `--lora`。
-- 记录 `wall_ms`、`dit_ms`，作为 P1-1、P1-3、P1-5 的基线。
+- [ ] 任务完成；`studio.log` 有 `base · 32 步` 和 `步缓存 liteca`（原版 H3 默认启用 LiteCa 步间缓存）；`GET /api/jobs/<job_id>` 的 `result.step_cache` 为 `liteca`，`recipe.inference_options` 中没有 `step_cache`（默认值由服务端套用）。
+- [ ] 最新 `启动推理服务` args 含 `--steps 32 --sampler euler --cfg 4.5 --shift 6/3`，且不含任何 `--lora`，也不含 `step-cache` 相关参数（步间缓存按请求下发，不重启 Tela）。
+- 再跑一条显式关闭步缓存的纯 32 步基线（供 P1-1、P1-3、P1-5 对比耗时）：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"base","step_cache":"off"}'
+```
+
+- [ ] 基线 `studio.log` 有 `步缓存 off`，`result.step_cache` 为 `off`；记录这条的 `wall_ms`、`dit_ms`，作为 P1-1、P1-3、P1-5 的基线。
 
 ### P0-9 社区档位（LoRA fold / 全量主干 / AdaLN 告警）
 
@@ -366,7 +372,7 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A wushu practitioner performs
 python3 /tmp/h3_check.py '{"mode":"references","prompt":"<Picture 1> performs a flowing sword form in a bamboo grove, low-angle tracking shot, wind and fabric sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","references":["<替换为 PNG file_id>"],"quality":"wushu"}'
 ```
 
-- [ ] 任务完成；`studio.log` 有 `base` 以外的社区档位标记与 `25 步`。
+- [ ] 任务完成；`studio.log` 有 `base` 以外的社区档位标记、`25 步` 和 `步缓存 liteca`（社区武戏档位默认启用 LiteCa）；`GET /api/jobs/<job_id>` 的 `result.step_cache` 为 `liteca`。
 - [ ] 启动 args 含多条 `--lora <文件>:<权重>:fold`；`wushu` 的 `--checkpoint` 为全量主干 `minimax_h3_fl2va_int8_convrot.safetensors`（文生/图生）或 `minimax_h3_ref2va_int8_convrot.safetensors`（多参考）。
 - [ ] 成片没有明显崩坏或全黑；任务 recipe 的 `prompt` 保持原文（触发词只在发给 Tela 的副本里追加，`GET /api/jobs/<job_id>` 可核对 `recipe.prompt` 未被改写）。
 - [ ] **重点观察 `tela.log`**：Tela v0.5.23 起对曲线形式 checkpoint 上的全角 AdaLN LoRA 键改为告警跳过。若出现 `AdaLN`、`skip`、`ignored` 等告警，把完整日志行记录下来；如果某条 LoRA 全部键被跳过或加载报错，停止该档位后续用例并回传日志。
@@ -461,14 +467,14 @@ grep -E 'Tela 已原地释放显存|Tela /free 不可用|启动推理服务' "$D
 
 ### P1-1 `res_2s` 采样器
 
-在原版 H3 32 步基础上加 `"sampler":"res_2s"`：
+在原版 H3 32 步基础上加 `"sampler":"res_2s"`。为单独验证采样器，显式关闭步间缓存（原版 H3 默认会带 LiteCa；`res_2s` 与 LiteCa 的组合见 P1-8）：
 
 ```bash
-python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"base","sampler":"res_2s"}'
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"base","sampler":"res_2s","step_cache":"off"}'
 ```
 
 - [ ] 任务完成；最新 `启动推理服务` args 含 `--sampler res_2s --cfg 4.5 --shift 6/3 --steps 32`。
-- [ ] 与 P0-8（`euler`）比较：记录 `wall_ms`/`dit_ms` 和成片；`res_2s` 每步 2 次 NFE，耗时约为 `euler` 的 2 倍属正常，重点看画面无 NaN 花屏、无节奏异常。
+- [ ] 与 P0-8 的显式关闭基线（`euler` + `step_cache=off`）比较：记录 `wall_ms`/`dit_ms` 和成片；`res_2s` 每步 2 次 NFE，耗时约为 `euler` 的 2 倍属正常，重点看画面无 NaN 花屏、无节奏异常。
 - [ ] `tela.log` 无未知采样器报错。
 
 ### P1-2 `vae_video_dec=fp16` 视频解码
@@ -483,24 +489,44 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 
 ### P1-3 `step_cache=liteca`（原版 32 步 Euler）
 
+原版 H3 现在默认启用 LiteCa：留空 `step_cache` 时服务端自动按 `liteca` 下发（P0-8 的默认请求已覆盖）。这里再显式指定一次，核对与默认路径一致，并与 P0-8 的显式关闭基线对比：
+
 ```bash
 python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"base","step_cache":"liteca"}'
 ```
 
 - [ ] `studio.log` 出现 `[生成开始] ... · base · 32 步 · 视频解码 int8 · 步缓存 liteca`。
+- [ ] `GET /api/jobs/<job_id>` 的 `result.step_cache` 为 `liteca`，`recipe.inference_options.step_cache` 为 `liteca`；与 P0-8 默认请求的结果一致。
 - [ ] 请求参数走 `step-cache=liteca`，不会为此重启 Tela：若紧接 P0-8（同为 base 32 步 Euler）执行，`启动推理服务` 不新增日志，PID 不变。
-- [ ] 与 P0-8 同种子、同尺寸对比：记录 `wall_ms`/`dit_ms` 的下降幅度（预期明显提速），并目视对比画面细节、运动、音画同步是否可接受。
+- [ ] 与 P0-8 的显式关闭基线（`step_cache=off`）同种子、同尺寸对比：记录 `wall_ms`/`dit_ms` 的下降幅度（预期明显提速），并目视对比画面细节、运动、音画同步是否可接受。
 - [ ] `tela.log` 无 `step-cache` 相关报错。
 
 ### P1-4 `step_cache=liteca`（社区 25 步 Euler）
 
-先在相同档位跑一条不带 `step_cache` 的基线（若 P0-9 已有 `combat` 基线可直接采用，需同种子同尺寸），再跑：
+社区武戏档位现在默认启用 LiteCa：留空 `step_cache` 会自动按 `liteca` 下发。先跑一条显式关闭的基线（P0-9 的默认请求现在也带 LiteCa，不能直接当基线；若已补跑 `combat` + `"step_cache":"off"` 可直接采用，需同种子同尺寸），再跑留空默认与显式 `liteca`。
+
+基线（显式关闭）：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat","step_cache":"off"}'
+```
+
+留空默认（请求不带 `step_cache`）：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat"}'
+```
+
+显式 `liteca`：
 
 ```bash
 python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat","step_cache":"liteca"}'
 ```
 
-- [ ] `studio.log` 出现 `步缓存 liteca`；同档位基线与本条之间 Tela 进程不重启（PID 不变）。
+- [ ] 基线：`studio.log` 出现 `步缓存 off`，`result.step_cache` 为 `off`。
+- [ ] 留空默认：`studio.log` 出现 `步缓存 liteca`，`result.step_cache` 为 `liteca`，`recipe.inference_options` 中没有 `step_cache` 字段（默认值由服务端套用）。
+- [ ] 显式 `liteca`：`studio.log` 出现 `步缓存 liteca`，`result.step_cache` 为 `liteca`，`recipe.inference_options.step_cache` 为 `liteca`。
+- [ ] 三条之间 Tela 进程不重启（PID 不变）。
 - [ ] 与基线对比耗时与画面；记录 `wall_ms`/`dit_ms`。
 - 社区 25 步 Euler 是官方文档推荐的 LiteCa 场景之一；如果耗时没有下降，记录 `tela.log` 是否提示跳过。
 
@@ -512,8 +538,8 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 
 把 `"step_cache":"tea"` 改成 `"taylor"` 再跑一次。
 
-- [ ] 两次都能完成或至少不崩溃；`studio.log` 出现对应 `步缓存 tea` / `步缓存 taylor`。
-- [ ] 记录 `wall_ms`/`dit_ms` 与画面；若 Tela 报参数不支持，保留完整报错（Studio 验证过参数在白名单内，报错说明 Tela 侧有额外约束，需要回传）。
+- [ ] 两次都能完成或至少不崩溃；`studio.log` 出现对应 `步缓存 tea` / `步缓存 taylor`，`result.step_cache` 为 `tea` / `taylor`。
+- [ ] 记录 `wall_ms`/`dit_ms` 与画面，并与 P0-8 的显式关闭基线对比；若 Tela 报参数不支持，保留完整报错（Studio 验证过参数在白名单内，报错说明 Tela 侧有额外约束，需要回传）。
 
 ### P1-6 少步/蒸馏方案上的 `step_cache` 行为
 
@@ -549,7 +575,7 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 ```
 
 - [ ] 不报错并完成，或清晰报出可解释的拒绝信息（记录）。
-- [ ] 与 P1-1（仅 `res_2s`）对比耗时；记录 `tela.log` 是否有跳过提示。按文档 `res_2s` 会自动绕过 tea/taylor 的步跳过，LiteCa 与 `res_2s` 的实际组合效果以本次云端结果为准，记录下来即可，不预设通过阈值。
+- [ ] 与 P1-1（`res_2s` + `step_cache=off`）对比耗时；记录 `tela.log` 是否有跳过提示。按文档 `res_2s` 会自动绕过 tea/taylor 的步跳过，LiteCa 与 `res_2s` 的实际组合效果以本次云端结果为准，记录下来即可，不预设通过阈值。原版 H3 默认已带 LiteCa，所以 P1-1 显式关闭步缓存单独验证采样器；本条显式指定 `liteca` 验证组合效果。
 
 ### P1-9 `crf` / `pix_fmt` 回归
 
@@ -567,19 +593,20 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 
 完成 2.3 的 `pnpm build:cli` 并重启次元创作后：
 
-- [ ] 打开 Studio 网页（7860）→「高级」→ 展开「采样、编码与输出」：采样器下拉有 `res_2s`；视频 VAE 解码有 `FP16（较慢，画质更好）`；新增「步间缓存」下拉，选项为 `默认（关闭）`、`LiteCa（25/32 步推荐）`、`Tea`、`Taylor`，悬停提示为中文。
-- [ ] 打开次元创作（仙宫云 7861）→ 视频创作 → 选 H3 模型 →「高级参数」：采样器含 `res_2s`，VAE 解码含 `FP16`，出现「步间缓存」下拉且文案一致。
+- [ ] 打开 Studio 网页（7860）→「高级」→ 展开「采样、编码与输出」：采样器下拉有 `res_2s`；视频 VAE 解码有 `FP16（较慢，画质更好）`；「步间缓存」下拉含 `方案默认`、`关闭`、`LiteCa（25/32 步推荐）`、`Tea`、`Taylor`，悬停提示为中文。选「原版 H3」或社区档位时第一项显示 `方案默认（LiteCa）`，选「皮卡文戏快速」或「AnyFlow 2.0」时显示 `默认（关闭）`；`GET /api/inference-profiles` 返回 `aliases`、`groups`、`profiles`（含各方案 `sampling.step_cache`）。
+- [ ] 打开次元创作（仙宫云 7861）→ 视频创作 → 选 H3 模型 →「高级参数」：采样器含 `res_2s`，VAE 解码含 `FP16`，出现「步间缓存」下拉（同样含「关闭」选项，原版 H3 / 社区档位默认项显示 `方案默认（LiteCa）`）。
 - [ ] 两个入口刷新/重开后，已选的高级参数仍能回填（浏览器草稿恢复）。
 
 ### P2-2 从次元创作提交 `step_cache` 任务
 
 - [ ] 在次元创作选择 H3 视频、推理方案选「原版 H3（32 步，无 LoRA）」、步间缓存选 `LiteCa（25/32 步推荐）`，提交一条 3 秒 480P 的测试任务。
 - [ ] 任务完成后，在 `studio.log` 看到 `步缓存 liteca`；在 `GET /api/jobs/<job_id>` 的 `recipe.inference_options.step_cache` 为 `liteca`；成片在画布节点可预览。
+- [ ] 再把步间缓存改回 `方案默认（LiteCa）` 提交一条：`recipe.inference_options` 不含 `step_cache`，`studio.log` 仍显示 `步缓存 liteca`，`result.step_cache` 为 `liteca`。
 
 ### P2-3 切换推理方案清空步间缓存
 
-- [ ] Studio 网页：先把步间缓存选为 `LiteCa`，再把推理方案从「皮卡文戏快速（6 步）」切到任意其他方案（如原版 H3），步间缓存自动回到「默认（关闭）」；切回去也已清空（不自动恢复）。
-- [ ] 次元创作：同样操作，步间缓存被清空。
+- [ ] Studio 网页：先把步间缓存选为 `LiteCa`，再把推理方案从「皮卡文戏快速（6 步）」切到任意其他方案（如原版 H3），步间缓存自动回到 `方案默认（LiteCa）`（提交时由服务端按 liteca 下发，不等于用户显式选择）；再切回「皮卡文戏快速」，步间缓存显示 `默认（关闭）` 且不保留之前的选择。
+- [ ] 次元创作：同样操作，步间缓存被清空（回到方案默认）。
 
 ### P2-4 API Key `/v1/videos` 冒烟（可选）
 
@@ -686,13 +713,15 @@ v0.5.8 的 `bootstrap.py` 内置默认版本为 v0.5.8，会自动解压或查�
 
 - `python -m py_compile`：`bootstrap.py`、`server.py`、`preflight.py`、`video_api.py`、`video_jobs.py`、`applog.py`、`inference_profiles.py`、`portal.py` 全部通过。
 - `node --check 代码/studio.js` 通过。
-- Python 模拟检查 46 项全部通过，覆盖：
+- Python 模拟检查 72 项全部通过，覆盖：
   - `bootstrap.py` 默认 `TELA_VERSION=v0.5.25`、内置 SHA-256、备用包文件名识别（`tela-linux-x86_64-v0.5.25-cu134.tar.gz`）。
   - `patch_presets()` 在 v0.5.25 形态的 `default.txt` / `anyflow2-ref2va.txt` 上替换 checkpoint、保留注释、不改动 `anyflow2-t2va.txt`、重复执行幂等。
   - `read_inference_options()` 接受 `res_2s`、`vae_video_dec=fp16`（及 `int8` / `int8:bf16` / `int4`）、`step_cache=off/liteca/tea/taylor` 并拒绝非法值；base 档位拒绝 `lora_strength`。
-  - `request_preset()` / `tela_model_args()`：Pika 多参考默认仍走 `default` preset（`step_cache` 不算采样覆盖）、AnyFlow preset、preset 请求不传常驻 LoRA/采样参数、功夫 V7 组合参数（全量主干 + 4 条 `:fold` LoRA + 25 步 Euler）。
+  - `request_preset()` / `tela_model_args()`：Pika 多参考默认仍走 `default` preset（`step_cache` 不算采样覆盖）、AnyFlow preset、preset 请求不传常驻 LoRA/采样参数、功夫 V7 组合参数（全量主干 + 4 条 `:fold` LoRA + 25 步 Euler）、AnyFlow 覆盖采样时仍带默认 4 步 Euler。
   - `TelaProcessManager._start()` 启动命令在 `--listen 127.0.0.1:8765` 前带 `--allow-legacy-render`。
   - `free_vram()`：`/free` 成功时进程保留并置为 `parked`、`health()` 映射为 `idle` 且保留 `vram_budget`；`/free` 失败或无进程时回退卸载；重复释放幂等。
-  - `run_render()`：有 `step_cache` 时请求体追加 `step-cache=<模式>`，无则不追加；多条音频 `refmod=` 与 `step-cache=` 可同时出现。
+  - `run_render()`：显式 `step_cache` 时请求体追加 `step-cache=<模式>`；原版 H3 与社区档位留空默认追加 `step-cache=liteca`，文戏快速档留空不追加；显式 `off` 追加 `step-cache=off`；日志 `步缓存 <模式>` 与结果 `result.step_cache` 同步；多条音频 `refmod=` 与 `step-cache=` 可同时出现。
+  - 推理方案元数据（`inference_profiles.py`）：`profile_metadata()` 与 `GET /api/inference-profiles` 返回别名、文戏快速/武戏分组、下拉文案、各方案默认采样与 `step_cache`（武戏 `liteca`、文戏 `off`）；`effective_step_cache()` 与 `inference_steps()` 按方案默认值工作，显式值优先。
+  - 前端静态核对：`studio.js` 已改为读取 `/api/inference-profiles`（无硬编码方案默认表，保留首屏兜底），`index.html` 的步间缓存含「方案默认」与「关闭」。
 - 本地安装包复核：`代码/resource/tela-linux-x86_64-v0.5.25-cu134.tar.gz` 为 501,399,596 字节，SHA-256 `62d5e86b78e9e5e2c40c1a6c0acdfcefac2e2d70e2834cec06b63f621abf3a59`。
 - 未在本地执行：次元创作 `pnpm build:cli`、TypeScript 检查与前端测试（按仓库约定由用户侧执行，云端部署时请完成 `pnpm build:cli` 并核对 P2-1）。

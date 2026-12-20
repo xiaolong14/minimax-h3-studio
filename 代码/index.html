@@ -413,8 +413,9 @@
                   </div>
                   <div class="adv-field">
                     <label for="step_cache">步间缓存</label>
-                    <select id="step_cache" class="mini-select" data-h3-option title="复用相邻采样步的结果提速；仅对 10 步以上的确定性采样（如原版 32 步、社区 25 步 Euler）生效，少步蒸馏方案会自动跳过。">
-                      <option value="">默认（关闭）</option>
+                    <select id="step_cache" class="mini-select" data-h3-option title="复用相邻采样步的结果提速；原版 H3 32 步和社区武戏 25 步默认用 LiteCa，选「关闭」可停用；少步蒸馏方案会自动跳过。">
+                      <option value="">方案默认</option>
+                      <option value="off">关闭</option>
                       <option value="liteca">LiteCa（25/32 步推荐）</option>
                       <option value="tea">Tea</option>
                       <option value="taylor">Taylor</option>
@@ -445,7 +446,7 @@
               <details class="adv-inference">
                 <summary>LoRA 和预设说明</summary>
                 <p class="adv-help">LoRA 是叠加到 H3 主模型上的适配权重。文戏快速档用较少的步数出片：皮卡文戏快速（6 步）适合日常文戏，AnyFlow 2.0（4 步）更快。原版 H3（32 步）不加载 LoRA。</p>
-                <p class="adv-help">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时会自动把触发词补到提示词开头。社区权重需要按《武戏社区模型下载指南》手动下载，缺少时会在提交前提示。</p>
+                <p class="adv-help">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时会自动把触发词补到提示词开头。社区权重需要按《武戏社区模型下载指南》手动下载，缺少时会在提交前提示。原版 H3 与社区武戏档位默认启用 LiteCa 步间缓存，可在「步间缓存」里改为关闭。</p>
                 <p class="adv-help">预设组合了适配权重、采样器与默认步数。可以单独覆盖步数和 VAE 精度。LoRA 强度在原版 H3 下不生效；社区档位里它表示整组 LoRA 的倍率。首尾帧用 FL2VA，多参考用 Ref2VA。</p>
               </details>
               <div class="adv-audio" id="sourceAudioArea">

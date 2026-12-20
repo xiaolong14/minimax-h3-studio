@@ -30,10 +30,11 @@ import applog
 import preflight
 from inference_profiles import (
     COMMUNITY_PROFILES,
-    COMMUNITY_SAMPLING,
     MAX_COMMUNITY_LORA_STRENGTH,
     community_stack,
     community_total_strength,
+    profile_metadata,
+    profile_sampling,
 )
 from video_jobs import FINISHED_JOB_STATES, RenderJob, VideoJobs
 from video_api import (
@@ -444,9 +445,17 @@ def inference_steps(options: dict, quality: str) -> int:
     profile = options.get("inference", inference_profile_for_quality(quality))
     if "steps" in options:
         return options["steps"]
-    if profile in COMMUNITY_PROFILES:
-        return COMMUNITY_SAMPLING["steps"]
-    return {"pika": 8 if quality == "high" else 6, "anyflow": 4, "base": 32}[profile]
+    if profile == "pika" and quality == "high":
+        return PIKA_STEPS["high"]
+    return profile_sampling(profile).get("steps", PIKA_STEPS["default"])
+
+
+def effective_step_cache(options: dict, profile: str) -> str:
+    """本次生成使用的步间缓存：显式填写优先，留空按方案推荐；空字符串表示不发送。"""
+    if options.get("step_cache"):
+        return options["step_cache"]
+    recommended = profile_sampling(profile).get("step_cache", "off")
+    return "" if recommended == "off" else recommended
 
 
 def inference_profile_for_quality(quality: str) -> str:
@@ -550,10 +559,8 @@ def tela_model_args(mode: str, options: dict, quality: str, preset: str | None =
     if "vae_video_enc" in options:
         args.extend(("--quant", f"vae-video-enc={options['vae_video_enc']}"))
     # 采样参数仅在当前请求没有交由官方 preset 托管时传给 serve。
-    defaults = {
-        "anyflow": {"sampler": "euler", "cfg": 1.0, "shift": "12/3"},
-        "base": {"sampler": "euler", "cfg": 4.5, "shift": "6/3"},
-    }.get(profile, COMMUNITY_SAMPLING if profile in COMMUNITY_PROFILES else {})
+    # 皮卡没有自定义覆盖时沿用 Tela 默认与官方噪声表，不重复传采样器。
+    defaults = {} if profile == "pika" else profile_sampling(profile)
     for field in (("sampler", "cfg", "shift") if preset is None else ()):
         value = options.get(field)
         if value is None and preset is None:
@@ -823,6 +830,7 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
             quality = request_quality(job.request)
             profile = options.get("inference", inference_profile_for_quality(quality))
             steps = payload.get("steps", inference_steps(options, quality))
+            step_cache = effective_step_cache(options, profile)
             if not job.video:
                 # 从任务设置填入本次请求，也兼容升级前已排队的任务快照。
                 payload = {
@@ -830,8 +838,8 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     **{field: options[field] for field in ("crf", "pix_fmt") if field in options},
                 }
             steps_label = f"{profile} · {steps} 步 · 视频解码 {options.get('vae_video_dec', 'int8')}"
-            if options.get("step_cache"):
-                steps_label += f" · 步缓存 {options['step_cache']}"
+            if step_cache:
+                steps_label += f" · 步缓存 {step_cache}"
             print(f"[生成开始] {job.job_id} · {label} · {output_name} · {width}x{height} · {payload['frames']} 帧 · {steps_label} · 显存预算 {vram_budget}", flush=True)
             if keyframe:
                 extension_keyframe(job, keyframe, JOBS_LOCK)
@@ -849,8 +857,8 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     audio_bundle.unlink(missing_ok=True)
                     manager.encode_audio_refs(job, audio_refs, audio_bundle)
                     payload["options"] = [*payload.get("options", []), f"refmod={audio_bundle.as_posix()}"]
-            if options.get("step_cache"):
-                payload["options"] = [*payload.get("options", []), f"step-cache={options['step_cache']}"]
+            if step_cache:
+                payload["options"] = [*payload.get("options", []), f"step-cache={step_cache}"]
             # 社区 LoRA 要求触发词位于提示词开头；只在真正发给 Tela 的副本里补，配方和标题保持原文。
             stack = community_stack(profile, checkpoint_mode)
             if stack and stack["trigger"]:
@@ -883,6 +891,7 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                 "cache_hit": result.get("cache_hit", False),
                 "vram_budget": vram_budget,
                 "steps": steps,
+                "step_cache": step_cache or "off",
             }
             with JOBS_LOCK:
                 job.check_cancellation()
@@ -1191,6 +1200,9 @@ class TelaPageHandler(BaseHTTPRequestHandler):
                 "key": get_api_key(),
                 "cookies": self.headers.get("Cookie", ""),
             })
+            return
+        if self.path == "/api/inference-profiles":
+            self.send_json(200, profile_metadata())
             return
         if path.startswith("/media/"):
             self.send_media(path.removeprefix("/media/"), parse_qs(route.query))

@@ -88,6 +88,74 @@ COMMUNITY_PROFILES = {
     },
 }
 
+# 武戏档位（原版 H3 32 步、社区 25 步 Euler）的默认步间缓存。两者都在 10 步以上且是
+# 确定性采样，可用 LiteCa 复用相邻采样步提速；文戏快速档默认关闭。按请求级下发，不重启服务。
+MARTIAL_STEP_CACHE = "liteca"
+
+# 所有推理方案的默认采样与步间缓存推荐：界面占位提示、提交留空时的服务端默认值共用这一份。
+# step_cache 为 off 表示默认关闭；用户显式选择 off 时保持关闭。
+PROFILE_SAMPLING = {
+    "pika": {"sampler": "lcm", "steps": 6, "cfg": 1.0, "shift": "12/3", "step_cache": "off"},
+    "anyflow": {"sampler": "euler", "steps": 4, "cfg": 1.0, "shift": "12/3", "step_cache": "off"},
+    "base": {"sampler": "euler", "steps": 32, "cfg": 4.5, "shift": "6/3", "step_cache": MARTIAL_STEP_CACHE},
+    **{name: {**COMMUNITY_SAMPLING, "step_cache": MARTIAL_STEP_CACHE} for name in COMMUNITY_PROFILES},
+}
+
+# 推理方案的显示名称（作品详情、报错提示与网页下拉共用）。
+PROFILE_LABELS = {
+    "pika": "皮卡文戏快速",
+    "anyflow": "AnyFlow 2.0",
+    "base": "原版 H3",
+    **{name: spec["label"] for name, spec in COMMUNITY_PROFILES.items()},
+}
+
+# 旧 quality 值与方案名的对应：default 是皮卡方案沿用的旧名。
+PROFILE_ALIASES = {"default": "pika"}
+
+
+def profile_sampling(profile: str) -> dict:
+    """返回方案的默认采样（含推荐步间缓存）；未知方案返回空字典。"""
+    return dict(PROFILE_SAMPLING.get(profile, {}))
+
+
+def profile_metadata() -> dict:
+    """网页推理下拉、显示名称和占位提示所需的方案元数据（/api/inference-profiles）。"""
+    groups = [
+        {
+            "label": "文戏快速",
+            "options": [
+                {"value": "default", "profile": "pika",
+                 "label": f"皮卡文戏快速（{PROFILE_SAMPLING['pika']['steps']} 步）"},
+                {"value": "anyflow", "profile": "anyflow",
+                 "label": f"AnyFlow 2.0（{PROFILE_SAMPLING['anyflow']['steps']} 步）"},
+            ],
+        },
+        {
+            "label": "武戏",
+            "options": [
+                {"value": "base", "profile": "base",
+                 "label": f"原版 H3（{PROFILE_SAMPLING['base']['steps']} 步，无 LoRA）"},
+                *[
+                    {"value": name, "profile": name,
+                     "label": f"{spec['label']}（{PROFILE_SAMPLING[name]['steps']} 步）"}
+                    for name, spec in COMMUNITY_PROFILES.items()
+                ],
+            ],
+        },
+    ]
+    return {
+        "aliases": PROFILE_ALIASES,
+        "groups": groups,
+        "profiles": {
+            name: {
+                "label": PROFILE_LABELS[name],
+                "community": name in COMMUNITY_PROFILES,
+                "sampling": profile_sampling(name),
+            }
+            for name in PROFILE_SAMPLING
+        },
+    }
+
 
 def community_stack(profile: str, model_mode: str) -> dict | None:
     """返回社区档位在指定主模型下的底模、LoRA 配比和触发词；非社区档位返回 None。"""
