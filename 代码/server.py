@@ -33,6 +33,7 @@ from inference_profiles import (
     MAX_COMMUNITY_LORA_STRENGTH,
     community_stack,
     community_total_strength,
+    is_staged_profile,
     profile_metadata,
     profile_sampling,
 )
@@ -402,6 +403,19 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
     if mode != "text" and checkpoint != "auto" and CHECKPOINT_MODES[checkpoint] != mode:
         raise ValueError("首尾帧使用 FL2VA，多参考使用 Ref2VA。请选择与素材模式匹配的主模型。")
     options.setdefault("inference", inference_profile_for_quality(quality))
+    profile = options["inference"]
+    staged = is_staged_profile(profile)
+    if staged:
+        # 两段式档位的 sigma 表、拆分点与两段采样器由档位固定，避免传错导致两段接不上。
+        for field, message in (
+            ("steps", "两段式武戏档位的分段与总步数由档位固定，不能单独设置 steps。"),
+            ("sampler", "两段式武戏档位的采样器固定为 er_sde 与 lcm 两段，不能单独设置 sampler。"),
+            ("knots", "两段式武戏档位的噪声表由档位固定，不能自定义 knots。"),
+        ):
+            if field in options:
+                raise ValueError(message)
+        if options.get("step_cache") not in (None, "off"):
+            raise ValueError("两段式武戏档位不支持步间缓存，step_cache 只能留空或选 off。")
     if options["inference"] == "base" and "lora_strength" in options:
         raise ValueError("原版 H3 方案不加载 LoRA。")
     for field, minimum, maximum in (("steps", 1, 2_147_483_647), ("crf", 0, 51)):
@@ -413,13 +427,15 @@ def read_inference_options(data: dict, mode: str, quality: str) -> dict:
     if options["inference"] in COMMUNITY_PROFILES and "lora_strength" in options:
         if options["lora_strength"] < 0:
             raise ValueError("lora_strength 不能小于 0。")
-        base_total = community_total_strength(options["inference"], 1.0)
-        total = community_total_strength(options["inference"], options["lora_strength"])
-        if total > MAX_COMMUNITY_LORA_STRENGTH:
-            raise ValueError(
-                f"lora_strength 过高：该档位默认总权重 {base_total:g}，倍率 {options['lora_strength']:g} "
-                f"后为 {total:g}，不能超过 {MAX_COMMUNITY_LORA_STRENGTH:g}。"
-            )
+        if not staged:
+            # 两段式档位默认配比本身超过 1.65（一采 5.85），倍率不受该上限约束。
+            base_total = community_total_strength(options["inference"], 1.0)
+            total = community_total_strength(options["inference"], options["lora_strength"])
+            if total > MAX_COMMUNITY_LORA_STRENGTH:
+                raise ValueError(
+                    f"lora_strength 过高：该档位默认总权重 {base_total:g}，倍率 {options['lora_strength']:g} "
+                    f"后为 {total:g}，不能超过 {MAX_COMMUNITY_LORA_STRENGTH:g}。"
+                )
     if "shift" in options:
         shift = options["shift"].split("/") if isinstance(options["shift"], str) else []
         if len(shift) != 2:
@@ -452,6 +468,9 @@ def inference_steps(options: dict, quality: str) -> int:
 
 def effective_step_cache(options: dict, profile: str) -> str:
     """本次生成使用的步间缓存：显式填写优先，留空按方案推荐；空字符串表示不发送。"""
+    if is_staged_profile(profile):
+        # 两段式档位固定关闭：LiteCa 在 stop-after-step 下会自动停用，且两段缓存状态不一致。
+        return ""
     if options.get("step_cache"):
         return options["step_cache"]
     recommended = profile_sampling(profile).get("step_cache", "off")
@@ -502,11 +521,13 @@ def with_trigger(prompt: str, trigger: str) -> str:
     return f"{trigger}, {prompt.lstrip()}"
 
 
-def tela_model_args(mode: str, options: dict, quality: str, preset: str | None = None) -> tuple[str, ...]:
+def tela_model_args(mode: str, options: dict, quality: str, preset: str | None = None,
+                    stage: int | None = None) -> tuple[str, ...]:
     model_mode = CHECKPOINT_MODES.get(options.get("checkpoint"), mode)
     config = MODE_CONFIG[model_mode]
     profile = options.get("inference", inference_profile_for_quality(quality))
     stack = community_stack(profile, model_mode)
+    staged = stack.get("staged") if stack else None
     # 功夫 V7 要求全量主模型，其余档位沿用剪枝主模型。
     checkpoint = (stack["checkpoint"] if stack else None) or config["checkpoint"]
     # preset 是 /render 的请求级配置。使用官方 preset 时，serve 不传
@@ -516,7 +537,20 @@ def tela_model_args(mode: str, options: dict, quality: str, preset: str | None =
         "--quant", "dit=int8",
         "--quant", f"vae-video-dec={options.get('vae_video_dec', 'int8')}",
     ]
-    if preset is None:
+    if preset is None and staged is not None:
+        # 两段式武戏档位：一采 CLI 显式传 stage=1，serve 第二段不传 stage（默认按第二段）。
+        pass_index = 0 if stage == 1 else 1
+        multiplier = options.get("lora_strength", 1.0)
+        for name, weight in staged["passes"][pass_index]:
+            args.extend(("--lora", f"{name}:{format_lora_strength(weight * multiplier)}:fold"))
+        args.extend(("--knots", staged["sigmas"]))
+        args.extend(("--sampler", staged["samplers"][pass_index]))
+        defaults = profile_sampling(profile)
+        for field in ("cfg", "shift"):
+            value = options.get(field, defaults.get(field))
+            if value is not None:
+                args.extend(("--" + field, str(value)))
+    elif preset is None:
         if profile == "pika":
             # FL2VA 没有独立随包 preset，使用 Tela 官方 Pika LoRA 和
             # 默认六步噪声表。显式填入六步也保留固定表，避免改用通用排程。
@@ -560,14 +594,34 @@ def tela_model_args(mode: str, options: dict, quality: str, preset: str | None =
         args.extend(("--quant", f"vae-video-enc={options['vae_video_enc']}"))
     # 采样参数仅在当前请求没有交由官方 preset 托管时传给 serve。
     # 皮卡没有自定义覆盖时沿用 Tela 默认与官方噪声表，不重复传采样器。
-    defaults = {} if profile == "pika" else profile_sampling(profile)
-    for field in (("sampler", "cfg", "shift") if preset is None else ()):
-        value = options.get(field)
-        if value is None and preset is None:
-            value = defaults.get(field)
-        if value is not None:
-            args.extend(("--" + field.replace("_", "-"), str(value)))
+    # 两段式档位的采样器已在上面按段选好，不再走通用默认。
+    if preset is None and staged is None:
+        defaults = {} if profile == "pika" else profile_sampling(profile)
+        for field in ("sampler", "cfg", "shift"):
+            value = options.get(field)
+            if value is None:
+                value = defaults.get(field)
+            if value is not None:
+                args.extend(("--" + field.replace("_", "-"), str(value)))
     return tuple(args)
+
+
+def staged_profile_plan(mode: str, options: dict, quality: str) -> dict | None:
+    """返回两段式武戏档位的执行计划；普通档位返回 None。"""
+    model_mode = CHECKPOINT_MODES.get(options.get("checkpoint"), mode)
+    profile = options.get("inference", inference_profile_for_quality(quality))
+    stack = community_stack(profile, model_mode)
+    staged = stack.get("staged") if stack else None
+    if staged is None:
+        return None
+    return {"profile": profile, "model_mode": model_mode, **staged}
+
+
+def resolve_render_seed(value) -> int:
+    """两段式要求两段共用同一个具体种子；-1 或 0 由 Studio 先解析成非 0 值。"""
+    if isinstance(value, int) and value > 0:
+        return value
+    return secrets.randbelow(2_147_483_647) + 1
 
 
 class TelaProcessManager:
@@ -769,6 +823,59 @@ class TelaProcessManager:
                 self.process.wait(timeout=10)
                 self.process = None
 
+    def run_staged_pass1(self, job: RenderJob, command: list[str], latent_path: Path) -> int:
+        """两段式第一段：独立 CLI 跑高噪声段并写出 latent，返回耗时毫秒。
+
+        第一段必须走 Tela CLI（/render 只写视频）；进程挂在 self.process 上便于取消时终止，
+        成功后清空进程引用，后续由 ensure_mode 拉起二采 serve。
+        """
+        TELA_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        print(f"[两段式] 第一段开始 · {job.job_id} · 输出 {latent_path.name}", flush=True)
+        LOG.info("启动两段式第一段", job=job.job_id, args=" ".join(command[1:]))
+        started = time.monotonic()
+        with TELA_LOG_PATH.open("ab") as log_file:
+            with JOBS_LOCK:
+                job.check_cancellation()
+                try:
+                    self.process = subprocess.Popen(
+                        command,
+                        env=os.environ.copy(),
+                        cwd=DATA_ROOT,
+                        stdout=log_file,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                except OSError as error:
+                    LOG.exception("Tela 推理程序无法执行", error, job=job.job_id, binary=str(TELA_BIN))
+                    raise RuntimeError(
+                        f"无法执行 Tela 推理程序：{TELA_BIN}\n"
+                        "Tela 可能没装好或没有执行权限。用 start.sh 启动会自动安装，"
+                        "手工部署可设置 TELA_BIN 指向已解压的 tela。"
+                    ) from error
+        process = self.process
+        deadline = time.monotonic() + 3600
+        try:
+            while process.poll() is None:
+                with JOBS_LOCK:
+                    job.check_cancellation()
+                if time.monotonic() >= deadline:
+                    self.interrupt()
+                    process.wait(timeout=10)
+                    raise RuntimeError("两段式第一段推理超时，请缩短时长或降低分辨率后重试。")
+                time.sleep(0.2)
+            if process.returncode:
+                raise self.describe_failure("两段式第一段推理失败", job)
+            if not latent_path.is_file() or latent_path.stat().st_size == 0:
+                raise RuntimeError(f"两段式第一段没有写出有效 latent。最近 Tela 日志如下：\n{self._tail_log(20)}")
+        finally:
+            # 取消时进程还在跑，保留 self.process 交给 run_render 的取消分支停止。
+            if process.poll() is not None:
+                self.process = None
+                self.state = "idle"
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        print(f"[两段式] 第一段完成 · {job.job_id} · {elapsed_ms} ms · {latent_path.name}", flush=True)
+        return elapsed_ms
+
     def health(self) -> dict:
         running = self.process is not None and self.process.poll() is None
         state = self.state if running else "idle"
@@ -814,6 +921,37 @@ def request_tela_render(payload: dict) -> dict:
     return result
 
 
+def staged_pass1_command(mode: str, options: dict, quality: str, staged: dict, payload: dict,
+                         seed: int, prompt_path: Path, latent_path: Path, spark: bool,
+                         vram_budget: str) -> list[str]:
+    """构造两段式第一段 CLI 命令：一采只跑前 split 步，输出 latent 给二采续跑。"""
+    command = [
+        str(TELA_BIN), "render",
+        *tela_model_args(mode, options, quality, preset=None, stage=1),
+        "--size", str(payload["size"]),
+        "--frames", str(payload["frames"]),
+        "--seed", str(seed),
+        "--prompt", f"@{prompt_path.as_posix()}",
+        "--spark", "on" if spark else "off",
+        "--vram-budget", vram_budget,
+        "--stop-after-step", str(staged["split"]),
+        "-o", str(latent_path),
+    ]
+    for ref in payload.get("refs", []):
+        command.extend(("--ref", str(ref)))
+    for field, flag in (("first_frame", "--first-frame"), ("last_frame", "--last-frame")):
+        if payload.get(field):
+            command.extend((flag, str(payload[field])))
+    if payload.get("audio"):
+        command.extend(("--audio", str(payload["audio"])))
+    # 多音频预编码的 RefMod 与第二段保持一致；步间缓存等只在 /render 生效的选项不传给第一段。
+    for option in payload.get("options", []):
+        key, separator, value = option.partition("=")
+        if separator and key == "refmod":
+            command.extend(("--refmod", value))
+    return command
+
+
 def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bool,
                vram_budget: str, payload: dict) -> None:
     output_path = Path(payload["out"])
@@ -825,10 +963,14 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
     label = MODE_CONFIG[mode]["label"].split(" · ")[0] + f" · {checkpoint}"
     keyframe = output_path.with_suffix(".tail.png") if job.request.get("extension") else None
     audio_bundle = None
+    prompt_path = None
+    latent_path = None
     with manager.lock:
         try:
             quality = request_quality(job.request)
             profile = options.get("inference", inference_profile_for_quality(quality))
+            staged = staged_profile_plan(mode, options, quality)
+            render_seed = resolve_render_seed(payload.get("seed")) if staged else None
             steps = payload.get("steps", inference_steps(options, quality))
             step_cache = effective_step_cache(options, profile)
             if not job.video:
@@ -837,9 +979,16 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                     **payload,
                     **{field: options[field] for field in ("crf", "pix_fmt") if field in options},
                 }
-            steps_label = f"{profile} · {steps} 步 · 视频解码 {options.get('vae_video_dec', 'int8')}"
-            if step_cache:
-                steps_label += f" · 步缓存 {step_cache}"
+            if staged:
+                steps_label = (
+                    f"{profile} · {steps} 步（{staged['split']}+{staged['steps'] - staged['split']}）"
+                    f" · 采样 {staged['samplers'][0]} → {staged['samplers'][1]}"
+                    f" · 视频解码 {options.get('vae_video_dec', 'int8')} · 两段式 · 种子 {render_seed}"
+                )
+            else:
+                steps_label = f"{profile} · {steps} 步 · 视频解码 {options.get('vae_video_dec', 'int8')}"
+                if step_cache:
+                    steps_label += f" · 步缓存 {step_cache}"
             print(f"[生成开始] {job.job_id} · {label} · {output_name} · {width}x{height} · {payload['frames']} 帧 · {steps_label} · 显存预算 {vram_budget}", flush=True)
             if keyframe:
                 extension_keyframe(job, keyframe, JOBS_LOCK)
@@ -863,15 +1012,56 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
             stack = community_stack(profile, checkpoint_mode)
             if stack and stack["trigger"]:
                 payload = {**payload, "prompt": with_trigger(payload["prompt"], stack["trigger"])}
-            manager.ensure_mode(mode, spark, vram_budget, job)
-            with JOBS_LOCK:
-                job.check_cancellation()
-                manager.state = "generating"
-                job.state = "generating"
-                job.request["phase_started_at"] = time.time()
-                JOBS.save(job)
+            pass1_command = None
+            pass2_payload = None
+            if staged:
+                # 两段必须共用同一个具体 seed、同一张完整 sigma 表和同一份 prompt/素材/音频设置。
+                prompt_path = output_path.with_suffix(".pass1.prompt.txt")
+                latent_path = output_path.with_suffix(".pass1.safetensors")
+                prompt_path.unlink(missing_ok=True)
+                latent_path.unlink(missing_ok=True)
+                prompt_path.write_text(payload["prompt"], encoding="utf-8")
+                pass1_command = staged_pass1_command(
+                    mode, options, quality, staged, payload, render_seed,
+                    prompt_path, latent_path, spark, vram_budget,
+                )
+                pass2_payload = {
+                    **payload,
+                    "seed": render_seed,
+                    "options": [
+                        *payload.get("options", []),
+                        f"canvas={latent_path.as_posix()}",
+                        f"resume-step={staged['split']}",
+                    ],
+                }
+                # 第一段 CLI 要独占显存，先停下常驻 serve。
+                manager._stop()
+                with JOBS_LOCK:
+                    job.check_cancellation()
+                    manager.state = "generating"
+                    job.state = "generating"
+                    job.request["phase_started_at"] = time.time()
+                    JOBS.save(job)
+            else:
+                manager.ensure_mode(mode, spark, vram_budget, job)
+                with JOBS_LOCK:
+                    job.check_cancellation()
+                    manager.state = "generating"
+                    job.state = "generating"
+                    job.request["phase_started_at"] = time.time()
+                    JOBS.save(job)
             try:
-                result = request_tela_render(payload)
+                if staged:
+                    pass1_ms = manager.run_staged_pass1(job, pass1_command, latent_path)
+                    with JOBS_LOCK:
+                        job.check_cancellation()
+                    manager.ensure_mode(mode, spark, vram_budget, job)
+                    LOG.info("启动两段式第二段", job=job.job_id, canvas=latent_path.name,
+                             resume_step=staged["split"])
+                    result = request_tela_render(pass2_payload)
+                else:
+                    result = request_tela_render(payload)
+                    pass1_ms = 0
                 if not output_path.is_file() or output_path.stat().st_size == 0:
                     raise RuntimeError("Tela 已返回完成，但临时输出目录中没有有效视频文件。")
                 if job.video:
@@ -883,7 +1073,7 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                 "filename": output_name,
                 "media_url": f"/media/{output_name}",
                 "mode_name": label,
-                "wall_ms": result.get("wall_ms", 0),
+                "wall_ms": int(result.get("wall_ms", 0)) + pass1_ms,
                 "dit_ms": result.get("dit_ms", 0),
                 "frames": result.get("frames", payload["frames"]),
                 "width": result.get("width", width),
@@ -893,6 +1083,13 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                 "steps": steps,
                 "step_cache": step_cache or "off",
             }
+            if staged:
+                response.update({
+                    "seed": render_seed,
+                    "staged": True,
+                    "handover_sigma": staged["handover_sigma"],
+                    "pass1_wall_ms": pass1_ms,
+                })
             with JOBS_LOCK:
                 job.check_cancellation()
                 manager.renders += 1
@@ -949,6 +1146,10 @@ def run_render(job: RenderJob, manager: TelaProcessManager, mode: str, spark: bo
                 cleanup_job_file(job.job_id, keyframe)
             if audio_bundle:
                 cleanup_job_file(job.job_id, audio_bundle)
+            if prompt_path:
+                cleanup_job_file(job.job_id, prompt_path)
+            if latent_path:
+                cleanup_job_file(job.job_id, latent_path)
 
 
 def cleanup_job_file(job_id: str, path: Path) -> None:
@@ -1521,7 +1722,10 @@ class TelaPageHandler(BaseHTTPRequestHandler):
             raise ValueError("Spark 开关参数无效。")
         quality = data.get("quality", "default")
         if not isinstance(quality, str) or quality not in QUALITY_CHOICES:
-            raise ValueError("quality 须为 default（Pika 6 步）、high（Pika 8 步）、anyflow（AnyFlow 官方预设）、base（原版 H3 32 步），或社区档位名 wushu、combat、realism、camera。")
+            raise ValueError(
+                "quality 须为 default（Pika 6 步）、high（Pika 8 步）、anyflow（AnyFlow 官方预设）、base（原版 H3 32 步），"
+                f"或社区档位名 {'、'.join(COMMUNITY_PROFILES)}。"
+            )
         inference_options = read_inference_options(data, mode, quality)
         profile = inference_options.get("inference", inference_profile_for_quality(quality))
         # 生成前先核对依赖：缺东西当场说清楚，不让用户排到队尾才发现白等。

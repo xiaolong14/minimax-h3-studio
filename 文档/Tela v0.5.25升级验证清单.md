@@ -1,8 +1,8 @@
 # Tela v0.5.25 升级验证清单
 
-本清单用于把升级后的项目部署到云端 GPU 实例后逐项验收。本地环境没有 GPU，只完成了 Python 语法编译、`node --check` 和 72 项模拟逻辑检查；真实出片、显存释放、采样器与步间缓存效果必须在云端确认。
+本清单用于把升级后的项目部署到云端 GPU 实例后逐项验收。本地环境没有 GPU，只完成了 Python 语法编译、`node --check` 和 148 项模拟逻辑检查（含两段式武戏第一段命令构造、两段交接参数、种子解析、失败与取消处理）；真实出片、显存释放、采样器、步间缓存和两段式武戏效果必须在云端确认。
 
-- 适用版本：Tela v0.5.25（cu134 预编译包）、Studio 配套代码（含 `--allow-legacy-render`、`res_2s`、FP16 视频 VAE 解码、`step_cache`、`/free` 原地释放、武戏档位默认 LiteCa 步间缓存）、次元创作新增的视频设置项。
+- 适用版本：Tela v0.5.25（cu134 预编译包）、Studio 配套代码（含 `--allow-legacy-render`、`res_2s`、FP16 视频 VAE 解码、`step_cache`、`/free` 原地释放、普通武戏档位默认 LiteCa 步间缓存、两段式武戏档位 `combat` 8+6 步与 `combat_fast` 6+6 步）、次元创作新增的视频设置项。
 - 建议顺序：先完成第一至五节的部署与启动检查，再按 P0 → P1 → P2 跑用例；P0 全部通过才算升级可用。
 - 每条用例都要记录：任务 `job_id`、最终 `state`、`result.wall_ms`/`result.dit_ms`、控制台观察（或截图）、异常时 `logs/studio.log` 与 `logs/tela.log` 末尾。
 
@@ -71,7 +71,8 @@ stat -c '%s %n' "$OUT" && sha256sum "$OUT"
 
 ### 2.3 同步代码
 
-1. 同步 Studio 改动的 6 个文件到 `$STUDIO`：`bootstrap.py`、`server.py`、`preflight.py`、`video_api.py`、`index.html`、`studio.js`。其余 6 个配套文件（`applog.py`、`inference_profiles.py`、`video_jobs.py`、`start.sh`、`doctor.sh`、`studio.css`）本次未改，确认仍在同一层即可。
+1. 同步 Studio 改动的 7 个文件到 `$STUDIO`：`bootstrap.py`、`server.py`、`preflight.py`、`inference_profiles.py`、`video_api.py`、`index.html`、`studio.js`。其余 5 个配套文件（`applog.py`、`video_jobs.py`、`start.sh`、`doctor.sh`、`studio.css`）本次未改，确认仍在同一层即可。
+   - `inference_profiles.py` 含两段式武戏档位的两段 LoRA 链、噪声表和拆分点，必须与 `server.py` 一起同步；两段式第一段依赖 Tela v0.5.25 CLI 的 `--stop-after-step`，旧版 Tela 不支持。
    - `server.py` 与 Tela v0.5.25 必须一起更新：v0.5.23 起 `/render` 默认关闭，新版 `server.py` 启动 Tela 时会加 `--allow-legacy-render` 显式开启。
 2. 同步 `代码/infinite-canvas/`（不含 `node_modules`）并重新构建：
 
@@ -228,9 +229,8 @@ tail -n 60 -f "$DATA/logs/tela.log"
 
 优先级说明：
 
-- **P0**：升级阻断级，必须全部通过。社区档位用例在未准备对应权重时跳过并记录「未测试」，但 `combat` 建议至少准备打斗 V2 组合后验证一个社区档位。
-- **P1**：本次新增能力验证（`res_2s`、FP16 VAE 解码、步间缓存），至少完成 P1-1、P1-2、P1-3、P1-4。
-- **P2**：界面与回归验证。
+- **P0**：升级阻断级，必须全部通过。社区档位用例在未准备对应权重时跳过并记录「未测试」；`combat` 为两段式武戏档位，需要 7 个 LoRA（公开来源与校验值见《武戏社区模型下载指南》，其中 DMAD 4 步 LoRA 在 AutoDL 公共库使用按权重比对确认的 rank 39 压缩版），未备齐时 P0-9 可只验证已备齐的普通社区档位（如 `wushu`、`realism`），两段式用例移到 P1-10 并记录「未测试」。
+- **P1**：本次新增能力验证（`res_2s`、FP16 VAE 解码、步间缓存、两段式武戏），至少完成 P1-1、P1-2、P1-3、P1-4；备齐 7 个 LoRA 时完成 P1-10。
 
 | 编号 | 用例 | 优先级 |
 |---|---|---|
@@ -242,19 +242,20 @@ tail -n 60 -f "$DATA/logs/tela.log"
 | P0-6 | AnyFlow 多参考 4 步（ref2va preset） | P0 |
 | P0-7 | AnyFlow 文生 4 步（t2va preset） | P0 |
 | P0-8 | 原版 H3 32 步（base）文生 | P0 |
-| P0-9 | 社区档位（LoRA fold、全量主干、AdaLN 告警） | P0（权重未备齐则记录未测试） |
+| P0-9 | 普通社区档位（LoRA fold、全量主干、AdaLN 告警） | P0（权重未备齐则记录未测试） |
 | P0-10 | 多条外部音频 RefMod | P0 |
 | P0-11 | 停止生成与后续恢复 | P0 |
 | P0-12 | 显存释放 `/api/free` 原地释放与快速恢复 | P0 |
 | P1-1 | `res_2s` 采样器 | P1 |
 | P1-2 | `vae_video_dec=fp16` 视频解码 | P1 |
 | P1-3 | `step_cache=liteca`（原版 32 步 Euler） | P1 |
-| P1-4 | `step_cache=liteca`（社区 25 步 Euler） | P1 |
+| P1-4 | `step_cache=liteca`（普通社区 25 步 Euler） | P1 |
 | P1-5 | `step_cache=tea` / `taylor` | P1（可选） |
 | P1-6 | 少步/蒸馏方案上的 `step_cache` 行为 | P1 |
 | P1-7 | Pika 多参考 preset + `step_cache` | P1 |
 | P1-8 | `res_2s` 与 `step_cache` 组合 | P1（可选） |
 | P1-9 | `crf` / `pix_fmt` 回归 | P1 |
+| P1-10 | 两段式武戏档位（`combat` / `combat_fast`） | P1（7 个 LoRA 未备齐则记录未测试） |
 | P2-1 | 次元创作 / Studio 新增控件 | P2 |
 | P2-2 | 从次元创作提交 `step_cache` 任务 | P2 |
 | P2-3 | 切换推理方案清空步间缓存 | P2 |
@@ -352,15 +353,9 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 
 - [ ] 基线 `studio.log` 有 `步缓存 off`，`result.step_cache` 为 `off`；记录这条的 `wall_ms`、`dit_ms`，作为 P1-1、P1-3、P1-5 的基线。
 
-### P0-9 社区档位（LoRA fold / 全量主干 / AdaLN 告警）
+### P0-9 普通社区档位（LoRA fold / 全量主干 / AdaLN 告警）
 
-至少对已准备权重的档位各跑一条；建议覆盖 `combat`（只需 LoRA）与 `wushu`（需要全量主干预备）。
-
-打斗 V2 组合（FL2VA 文生）：
-
-```bash
-python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat"}'
-```
+至少对已准备权重的普通社区档位各跑一条；建议覆盖 `wushu`（需要全量主干预备）与 `realism`（只需要一个社区 LoRA）。两段式武戏档位（`combat`、`combat_fast`）已改为两段执行，不在这里测，见 P1-10。
 
 功夫 V7 组合（FL2VA 文生，多参考把 `mode` 改为 `references` 并带 `references` 即可）：
 
@@ -372,11 +367,17 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A wushu practitioner performs
 python3 /tmp/h3_check.py '{"mode":"references","prompt":"<Picture 1> performs a flowing sword form in a bamboo grove, low-angle tracking shot, wind and fabric sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","references":["<替换为 PNG file_id>"],"quality":"wushu"}'
 ```
 
-- [ ] 任务完成；`studio.log` 有 `base` 以外的社区档位标记、`25 步` 和 `步缓存 liteca`（社区武戏档位默认启用 LiteCa）；`GET /api/jobs/<job_id>` 的 `result.step_cache` 为 `liteca`。
-- [ ] 启动 args 含多条 `--lora <文件>:<权重>:fold`；`wushu` 的 `--checkpoint` 为全量主干 `minimax_h3_fl2va_int8_convrot.safetensors`（文生/图生）或 `minimax_h3_ref2va_int8_convrot.safetensors`（多参考）。
-- [ ] 成片没有明显崩坏或全黑；任务 recipe 的 `prompt` 保持原文（触发词只在发给 Tela 的副本里追加，`GET /api/jobs/<job_id>` 可核对 `recipe.prompt` 未被改写）。
+写实人像（剪枝主干 + 单个社区 LoRA，需要 `h3-realism-people-t2v-i2v-r2v.safetensors`）：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"realism"}'
+```
+
+- [ ] 任务完成；`studio.log` 有社区档位标记、`25 步` 和 `步缓存 liteca`（普通社区武戏档位默认启用 LiteCa）；`GET /api/jobs/<job_id>` 的 `result.step_cache` 为 `liteca`。
+- [ ] 启动 args 含 `--lora <文件>:<权重>:fold`；`wushu` 的 `--checkpoint` 为全量主干 `minimax_h3_fl2va_int8_convrot.safetensors`（文生/图生）或 `minimax_h3_ref2va_int8_convrot.safetensors`（多参考）；`realism` 的 `--checkpoint` 为剪枝主干。
+- [ ] 成片没有明显崩坏或全黑；任务 recipe 的 `prompt` 保持原文（触发词只在发给 Tela 的副本里追加，`GET /api/jobs/<job_id>` 可核对 `recipe.prompt` 未被改写；`realism` 会追加 `r34l1sm`）。
 - [ ] **重点观察 `tela.log`**：Tela v0.5.23 起对曲线形式 checkpoint 上的全角 AdaLN LoRA 键改为告警跳过。若出现 `AdaLN`、`skip`、`ignored` 等告警，把完整日志行记录下来；如果某条 LoRA 全部键被跳过或加载报错，停止该档位后续用例并回传日志。
-- 若还准备了 `realism`、`camera` 档位，各补一条文生即可，检查方式相同。
+- 若还准备了 `camera` 档位，补一条文生即可，检查方式相同。
 
 ### P0-10 多条外部音频 RefMod
 
@@ -501,26 +502,26 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 - [ ] 与 P0-8 的显式关闭基线（`step_cache=off`）同种子、同尺寸对比：记录 `wall_ms`/`dit_ms` 的下降幅度（预期明显提速），并目视对比画面细节、运动、音画同步是否可接受。
 - [ ] `tela.log` 无 `step-cache` 相关报错。
 
-### P1-4 `step_cache=liteca`（社区 25 步 Euler）
+### P1-4 `step_cache=liteca`（普通社区 25 步 Euler）
 
-社区武戏档位现在默认启用 LiteCa：留空 `step_cache` 会自动按 `liteca` 下发。先跑一条显式关闭的基线（P0-9 的默认请求现在也带 LiteCa，不能直接当基线；若已补跑 `combat` + `"step_cache":"off"` 可直接采用，需同种子同尺寸），再跑留空默认与显式 `liteca`。
+普通社区武戏档位默认启用 LiteCa：留空 `step_cache` 会自动按 `liteca` 下发。两段式武戏档位（`combat`、`combat_fast`）固定关闭步间缓存，不适用本条。下面用 `realism`（剪枝主干 + 单个社区 LoRA，需要 `h3-realism-people-t2v-i2v-r2v.safetensors`）验证；已准备 `wushu` 时可同样替换 `quality`。先跑显式关闭的基线，再跑留空默认与显式 `liteca`。
 
 基线（显式关闭）：
 
 ```bash
-python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat","step_cache":"off"}'
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"realism","step_cache":"off"}'
 ```
 
 留空默认（请求不带 `step_cache`）：
 
 ```bash
-python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat"}'
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"realism"}'
 ```
 
 显式 `liteca`：
 
 ```bash
-python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat","step_cache":"liteca"}'
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a wooden bowl on a workbench, warm window light, gentle camera push-in, natural sound of wood shavings","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"realism","step_cache":"liteca"}'
 ```
 
 - [ ] 基线：`studio.log` 出现 `步缓存 off`，`result.step_cache` 为 `off`。
@@ -528,7 +529,7 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange 
 - [ ] 显式 `liteca`：`studio.log` 出现 `步缓存 liteca`，`result.step_cache` 为 `liteca`，`recipe.inference_options.step_cache` 为 `liteca`。
 - [ ] 三条之间 Tela 进程不重启（PID 不变）。
 - [ ] 与基线对比耗时与画面；记录 `wall_ms`/`dit_ms`。
-- 社区 25 步 Euler 是官方文档推荐的 LiteCa 场景之一；如果耗时没有下降，记录 `tela.log` 是否提示跳过。
+- 普通社区 25 步 Euler 是官方文档推荐的 LiteCa 场景之一；如果耗时没有下降，记录 `tela.log` 是否提示跳过。两段式武戏档位的步间缓存行为在 P1-10 验证（应完全不发送 `step-cache`）。
 
 ### P1-5 `step_cache=tea` / `taylor`（可选）
 
@@ -589,13 +590,70 @@ python3 /tmp/h3_check.py '{"mode":"text","prompt":"A craftsperson shapes a woode
 - [ ] 两条都完成；两条之间没有新的 `启动推理服务` 日志（PID 不变，说明 `crf`/`pix_fmt` 仍按请求下发）。
 - [ ] 第一条文件体积大于第二条；若实例有 `ffprobe`，可核对像素格式分别为 `yuv444p` 与 `yuv420p`。
 
+### P1-10 两段式武戏档位（`combat` / `combat_fast`）
+
+前置：
+
+- 按 [武戏社区模型下载指南](武戏社区模型下载指南.md) 备齐 7 个 LoRA，直接平铺放在 `$DATA/models/loras/` 根目录并保持文件名原样（含 `受击反应(1).safetensors` 的中文括号）。缺任意一个时提交前会被拦下并列出缺少的文件，记录「未测试」。
+- 确认方案元数据：`curl -fsS "$BASE/api/inference-profiles"` 中 `profiles.combat` 有 `"staged": true`、`sampling.steps` 为 14、`stages` 为 8 步 `er_sde` + 6 步 `lcm`、`step_cache` 为 `"off"`；`profiles.combat_fast` 为 12 步 6+6。`GET /api/preflight` 或页面「重新检查」显示社区武戏档位权重齐全。
+- 首次上机重点观察 `tela.log` 里 7 个 LoRA 是否都加载成功，尤其是二采的 `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors`（ShotVault 用 legacy 加载方式，Tela 加载器是否等价未实测）和中文括号文件名 `受击反应(1).safetensors`。
+
+用例 1：`combat` 文生（显式种子，864×480、73 帧、3 秒）：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat"}'
+```
+
+- [ ] 任务 `completed`，成片可预览，音画正常，无黑帧/花屏。
+- [ ] `GET /api/jobs/<job_id>`：`result.steps` 为 14、`result.step_cache` 为 `"off"`、`result.staged` 为 `true`、`result.seed` 为 `20261220`、`result.handover_sigma` 为 `0.815`、`result.pass1_wall_ms` 大于 0、`result.wall_ms` 大于 `result.pass1_wall_ms`（`wall_ms` 含第一段、重启 serve 与第二段全部耗时；`dit_ms` 只是第二段 Tela 返回的统计）。
+- [ ] `studio.log` 的 `[生成开始]` 含 `combat · 14 步（8+6） · 采样 er_sde → lcm`、`两段式`、`种子 20261220`，不含 `步缓存`。
+- [ ] `studio.log` 依次出现 `[两段式] 第一段开始`、`启动两段式第一段`、`[两段式] 第一段完成`、`启动两段式第二段`。
+- [ ] `启动两段式第一段` 的 args：`--checkpoint minimax_h3_fl2va_pruned_int8_convrot.safetensors`（剪枝主干）；6 条 `--lora` 按顺序为 `minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors:0.85:fold`、`minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors:0.5:fold`、`H3_Combat_V2.safetensors:0.65:fold`、`Motion_Repair_V2.safetensors:0.5:fold`、`受击反应(1).safetensors:0.35:fold`、`H3_speed_slider_1.1_r.safetensors:3:fold`；`--knots 1.0,0.992,0.978,0.960,0.938,0.912,0.882,0.850,0.815,0.770,0.690,0.560,0.380,0.160,0`；`--sampler er_sde`、`--cfg 1.0`、`--shift 12/3`、`--seed 20261220`、`--prompt @…pass1.prompt.txt`、`--stop-after-step 8`、`-o …pass1.safetensors`；不含 `resume-step`、`canvas`、`step-cache`。
+- [ ] `启动两段式第二段` 带 `canvas=…pass1.safetensors`（文件名）和 `resume_step=8`；最新一条 `启动推理服务` 的 args 为同一剪枝主干、5 条二采 `--lora`（`minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors:0.8:fold`、`H3_Combat_V2.safetensors:0.65:fold`、`Motion_Repair_V2.safetensors:0.35:fold`、`受击反应(1).safetensors:0.35:fold`、`H3_speed_slider_1.1_r.safetensors:3:fold`）、同一张 `--knots`、`--sampler lcm --cfg 1.0 --shift 12/3`，且不含 `step-cache`。
+- [ ] `tela.log` 无 LoRA 加载报错或 AdaLN 跳过告警，无 `resume-step` / `canvas` 校验错误；记录日志中的 LoRA 加载行和两段耗时。
+- [ ] 任务结束后输出目录没有残留 `<输出名>.pass1.safetensors` 和 `<输出名>.pass1.prompt.txt`。
+
+用例 2：`combat_fast` 文生（显式种子）：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":20261220,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat_fast"}'
+```
+
+- [ ] 任务 `completed`；`result.steps` 为 12、`result.staged` 为 `true`、`result.seed` 为 `20261220`、`result.handover_sigma` 为 `0.885`、`result.pass1_wall_ms` 大于 0。
+- [ ] `studio.log` 含 `12 步（6+6）`、`种子 20261220`；第一段 args 含 `--stop-after-step 6` 和 12 步 `--knots`，`启动两段式第二段` 的 `resume_step=6`；两段 LoRA 链与用例 1 相同。
+- [ ] 记录本条与用例 1 的 `wall_ms`、`pass1_wall_ms`，并目视对比画质与动作。
+
+用例 3：未指定种子（`"seed": -1` 或不传）时由 Studio 解析非 0 种子：
+
+```bash
+python3 /tmp/h3_check.py '{"mode":"text","prompt":"Two martial artists exchange quick punches and blocks in a sunlit training hall, handheld camera follows the motion, crisp impact sounds","width":864,"height":480,"frames":73,"seed":-1,"spark":true,"vram_budget":"auto","audio":"generate","quality":"combat_fast"}'
+```
+
+- [ ] `result.seed` 是 1–2147483647 之间的非 0 整数，与 `studio.log` 的 `种子 <值>`、第一段 args 的 `--seed <值>` 一致。
+- [ ] 任务完成，`tela.log` 无种子相关报错（两段必须使用同一个非 0 种子）。
+
+用例 4：参数校验（不生成，提交即返回或立即取消）：
+
+- [ ] 对 `quality: "combat"` 分别显式传 `steps: 10`、`sampler: "euler"`、`knots: "1,0"`、`step_cache: "liteca"`，Studio 都应拒绝并给出中文原因，任务不进入队列、不启动第一段。
+- [ ] 传 `step_cache: "off"` 应被接受并正常进入两段流程；`step_cache` 留空也行。
+- [ ] 传 `lora_strength: 2` 应被接受（两段式不受普通档位 1.65 上限约束）；第一段和第二段的 `--lora` 权重都是默认配比 ×2（例如一采加速 LoRA 0.85 变 1.7、滑块 3 变 6，二采 DMAD 0.8 变 1.6）；确认后可取消任务，避免等待完整出片。
+
+用例 5：首尾帧、多参考与多音频（按现有素材选做）：
+
+- [ ] 图生（`mode: "image"` + `first_frame`，可再加 `last_frame`，`quality: "combat"`）：第一段 args 含 `--first-frame`（和 `--last-frame`），主干仍为剪枝 FL2VA；成片首尾帧与参考图一致，`tela.log` 无报错。
+- [ ] 多参考加多条音频（`mode: "references"` + 图片和 2 条音频，`audio: "generate"`，`quality: "combat_fast"`）：`studio.log` 先出现 `[音频预编码]`，第一段 args 含 `--ref` 和 `--refmod <临时音频包>`；第二段同样带上这些素材；任务完成，无音频或 RefMod 报错。
+- [ ] 可选：`audio: "none"` 跑一条，确认两段都不生成音轨；`audio: "forced"` 带 `forced_audio` 跑一条，确认两段使用同一音频。
+- [ ] 取消（建议用 10 秒片段）：看到 `[两段式] 第一段开始` 后执行 `curl -fsS -X DELETE "$BASE/api/jobs/<job_id>"`，任务变为 `cancelled`，`tela render` 与 `tela serve` 进程都结束（`ps -eo pid,args | grep '[t]ela '` 无残留），输出目录没有 `.pass1.safetensors` / `.pass1.prompt.txt`，之后再提交一条普通 Pika 任务能正常恢复。
+- [ ] 第一段失败（可选）：临时移走一个一采专用 LoRA（如 `H3_speed_slider_1.1_r.safetensors`）后提交 `combat`，任务应失败并在错误信息中出现 `两段式第一段推理失败` 和 Tela 日志线索，临时文件被清理，恢复文件后重新提交成功。
+
 ### P2-1 次元创作与 Studio 新增控件
 
 完成 2.3 的 `pnpm build:cli` 并重启次元创作后：
 
-- [ ] 打开 Studio 网页（7860）→「高级」→ 展开「采样、编码与输出」：采样器下拉有 `res_2s`；视频 VAE 解码有 `FP16（较慢，画质更好）`；「步间缓存」下拉含 `方案默认`、`关闭`、`LiteCa（25/32 步推荐）`、`Tea`、`Taylor`，悬停提示为中文。选「原版 H3」或社区档位时第一项显示 `方案默认（LiteCa）`，选「皮卡文戏快速」或「AnyFlow 2.0」时显示 `默认（关闭）`；`GET /api/inference-profiles` 返回 `aliases`、`groups`、`profiles`（含各方案 `sampling.step_cache`）。
-- [ ] 打开次元创作（仙宫云 7861）→ 视频创作 → 选 H3 模型 →「高级参数」：采样器含 `res_2s`，VAE 解码含 `FP16`，出现「步间缓存」下拉（同样含「关闭」选项，原版 H3 / 社区档位默认项显示 `方案默认（LiteCa）`）。
+- [ ] 打开 Studio 网页（7860）→「高级」→ 展开「采样、编码与输出」：采样器下拉有 `res_2s`；视频 VAE 解码有 `FP16（较慢，画质更好）`；「步间缓存」下拉含 `方案默认`、`关闭`、`LiteCa（25/32 步推荐）`、`Tea`、`Taylor`，悬停提示为中文。选「原版 H3」或普通社区档位时第一项显示 `方案默认（LiteCa）`，选「皮卡文戏快速」或「AnyFlow 2.0」时显示 `默认（关闭）`；`GET /api/inference-profiles` 返回 `aliases`、`groups`、`profiles`（含各方案 `sampling.step_cache`）。
+- [ ] 打开次元创作（仙宫云 7861）→ 视频创作 → 选 H3 模型 →「高级参数」：采样器含 `res_2s`，VAE 解码含 `FP16`，出现「步间缓存」下拉（同样含「关闭」选项，原版 H3 / 普通社区档位默认项显示 `方案默认（LiteCa）`）。
 - [ ] 两个入口刷新/重开后，已选的高级参数仍能回填（浏览器草稿恢复）。
+- [ ] 两个入口的推理方案下拉都有「武戏双段组合（8+6 步）」和「武戏双段提速组合（6+6 步）」；选中后步数、采样器、自定义噪声表、步间缓存输入禁用并显示固定提示（总步数 14/12、`er_sde → lcm`、步间缓存固定关闭），LoRA 强度悬停提示两段式不设 1.65 上限；切回普通档位后恢复可编辑。旧草稿/配方里残留的步数、采样器、噪声表、步间缓存值在选中两段式档位时被清空（次元创作提交时由 `hailuo.ts` 跳过这些字段）。
 
 ### P2-2 从次元创作提交 `step_cache` 任务
 
@@ -646,6 +704,7 @@ curl -fsS -X POST "$BASE/v1/videos" -H "Authorization: Bearer $KEY" -H 'Content-
 | P1-7 preset + cache | | | | | |
 | P1-8 `res_2s` + cache | | | | | |
 | P1-9 crf / pix_fmt | | | | | |
+| P1-10 两段式武戏 | | | | | |
 | P2-1 界面控件 | — | | — | | |
 | P2-2 次元创作提交 | | | | | |
 | P2-3 方案切换清空 | — | | — | | |
@@ -655,7 +714,7 @@ curl -fsS -X POST "$BASE/v1/videos" -H "Authorization: Bearer $KEY" -H 'Content-
 
 1. 第三节全部勾选：版本为 v0.5.25、preset checkpoint 正确、`/render` 非 404、子进程带 `--allow-legacy-render`。
 2. P0 全部完成且无失败（未准备权重的社区用例明确记录「未测试」，其余 P0 不得跳过）。
-3. P1-1 至 P1-4 有明确结果：新选项不报错、成片可用，步间缓存/采样器耗时有记录；如出现 Tela 拒绝或异常，保留完整日志作为待修复项。
+3. P1-1 至 P1-4 有明确结果：新选项不报错、成片可用，步间缓存/采样器耗时有记录；如出现 Tela 拒绝或异常，保留完整日志作为待修复项。备齐两段式武戏所需的 7 个 LoRA 时完成 P1-10，并记录两段日志与耗时。
 4. P2 控件与提交流程正常。
 5. 与升级前 v0.5.8 基线相比，默认方案画质无明显退化（如仍保留旧版输出，可并排对比）。
 
@@ -673,6 +732,9 @@ curl -fsS -X POST "$BASE/v1/videos" -H "Authorization: Bearer $KEY" -H 'Content-
 | 提交返回 409 `missing_dependency` | 缺模型/LoRA/适配器 | 按响应里的 `blockers` 明细补齐文件；社区档位按社区模型指南准备 |
 | `res_2s` / `step_cache` 报不支持 | 实际运行的仍是 v0.5.8 二进制或旧代码 | 核对 `tela --version`、`logs/tela.log` 启动横幅与 `ps` |
 | 社区 LoRA 出现 AdaLN skip 告警或效果变差 | v0.5.23 起对曲线形式 checkpoint 的 AdaLN 键告警跳过 | 保留 `tela.log` 原文，记录档位与 LoRA 文件名，待评估是否调整权重或加载方式 |
+| 两段式第一段报 unknown option `--stop-after-step` 或没有写出有效 latent | Tela 不是 v0.5.25，或第一段 CLI 参数/模型加载失败 | 核对 `tela --version` 与 `启动两段式第一段` 的 args，保留 `tela.log` 末尾 |
+| 两段式第二段报 `resume-step: requires a latent --canvas` 或 `resume-step=N must be < total steps` | 第一段 latent 未生成或被清理，或两段 knots/拆分点不一致 | 保留 `启动两段式第一段`、`启动两段式第二段` 与 `tela.log`；不要手工改档位噪声表 |
+| 两段式报找不到 `受击反应(1).safetensors`、DMAD LoRA 或加载告警 | 文件名/中文括号不一致、放进子目录，或 Tela 加载器与该 LoRA 不兼容 | 按指南核对文件名并平铺 `models/loras/` 根目录；把 `tela.log` 的 LoRA 加载行完整回传 |
 | `/api/free` 返回 `freed_in_place: false` | Tela 进程不存在，或 `/free` 调用失败 | 看 `studio.log` 中 `Tela /free 不可用` 的具体报错；若页面功能可用但进程被卸载，记录复现步骤 |
 
 收集现场信息：

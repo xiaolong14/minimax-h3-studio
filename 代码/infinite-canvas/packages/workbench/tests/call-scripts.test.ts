@@ -769,7 +769,7 @@ fixtures.push({
                         { type: "image_url", image_url: { url: "mm_file://file-i1" }, role: "first_frame" },
                         { type: "image_url", image_url: { url: "mm_file://file-i2" }, role: "last_frame" },
                     ], {
-                        quality: "high", seed: "0", spark: false, vram_budget: "6gb", audio: "none", size: "864x480",
+                        quality: "high", seed: 0, spark: false, vram_budget: "6gb", audio: "none", size: "864x480",
                     }, "frames"),
                 },
             ],

@@ -22,6 +22,8 @@
 | GPU | 显存 ≥ 6 GiB。传数据阶段用无卡模式即可，出片时再切 GPU |
 | 磁盘门槛 | 模型软链就绪后，启动器只要求 8 GiB 空闲 |
 
+显存预算默认 `auto`：Tela v0.5.25 的 `auto` 按本机实时可用显存规划，只留约 6.25%（≤8 GiB 时）或 512 MiB 的安全余量，不会固定在 24 GiB；例如 RTX 5090 D 32GB（Tela 识别 31.4 GiB）上自动规划约 30 GiB，实测打斗 V2 任务峰值 `peak_vram=28.92GiB`。`tela.log` 里的 `peak_vram` 是单次任务的实际峰值，不是预算上限。
+
 ## 2. 挂载公共模型（关键步骤）
 
 ### 2.1 在控制台逐个点「使用模型」
@@ -61,6 +63,69 @@ ls -L /root/tela-h3/studio/models/*/
 ```
 
 第 5、7、8 个在公共库里可能显示为 hash 路径（如 `/.autodl/15/22/fc/...`），用控制台显示的「实例路径」替换即可，软链名保持不变。
+
+以下为 2026-12-20 在 AutoDL Pro 实例（`/.autodl` 指向 `/.autodl-model/data`）逐项核对到的 hash 路径，可直接写死到软链：
+
+| # | 文件 | 公共模型库里的实例路径 | 字节数 |
+|---|---|---|---:|
+| 5 | `minimax_h3_video_vae_int8_convrot.safetensors` | `/.autodl/15/22/fc/1522fc49e094bb75c704ee519582252d` | 2,811,065,184 |
+| 7 | `pika_h3_flex_fl2va_v1_bf16.safetensors` | `/.autodl/4b/03/d4/4b03d411da610a3b6c5f4b361cadc59f` | 1,956,172,304 |
+| 8 | `pika_h3_flex_ref2va_v1_bf16.safetensors` | `/.autodl/18/b6/39/18b639dd4eefb21d416317698978f296` | 1,956,172,304 |
+
+- 第 5 个可用 safetensors 头与实例上已下载的 `minimax_h3_video_vae_int8_convrot.safetensors` 比对确认；第 7、8 个尺寸相同，`4b/03/d4/...` 的头与已下载的 `pika_h3_flex_fl2va_v1_bf16.safetensors` 逐字节一致，判定为 FL2VA，另一个为 Ref2VA；若无法区分，两个同尺寸文件任取其一对应即可。
+- 平台若更新模型库导致 hash 路径变化，仍以控制台显示的「实例路径」为准。
+- 第 5、7、8 个在实例盘上若已有同名真实文件且字节数一致，保留真实文件即可，不必改成软链；缺失或坏链时再补 `ln -sfn <公共库路径> <软链名>`。
+
+社区武戏档位权重（14 个，详见《武戏社区模型下载指南》）在公共模型库里多数已存在，用到社区档位时从同一挂载区建软链即可，不用另外下载。以下为 2026-12-20 按精确字节数、safetensors 元数据与上游校验值核对到的路径（hash 文件名是文件内容 md5；2026-12-21 补核了功夫 V7 Ref2VA 与两段式新增的 4 个 LoRA）：
+
+| 文件 | 放置目录 | 公共模型库里的实例路径 | 字节数 |
+|---|---|---|---:|
+| `minimax_h3_fl2va_int8_convrot.safetensors` | `diffusion_models/` | `/.autodl/Comfy-Org/MiniMax-H3/diffusion_models/minimax_h3_fl2va_int8_convrot.safetensors` | 34,038,892,334 |
+| `minimax_h3_ref2va_int8_convrot.safetensors` | `diffusion_models/` | `/.autodl/Comfy-Org/MiniMax-H3/diffusion_models/minimax_h3_ref2va_int8_convrot.safetensors` | 34,038,894,550 |
+| `wushu_action_v7_fl2va_aitoolkit_adaln_full-int8convrot_bf16te_2000step.safetensors` | `loras/` | `/.autodl/fb/20/35/fb2035eba2328305180af5ed4986fc02` | 596,451,088 |
+| `H3_Combat_V2.safetensors` | `loras/` | `/.autodl/c7/04/66/c704669dfa9d610114516c82a4000fa2` | 155,110,280 |
+| `Motion_Repair_V2.safetensors` | `loras/` | `/.autodl/b3/b8/30/b3b830291f5df8182827ac7b318c3002` | 155,110,272 |
+| `wushu_spatial_physics_clean_3000_pruned.safetensors` | `loras/` | `/.autodl/ef/fb/88/effb88b97877e1ddb16e094fbbbe6186` | 155,109,672 |
+| `h3-realism-people-t2v-i2v-r2v.safetensors` | `loras/` | `/.autodl/e4/1d/d8/e41dd88134dfce38e0b1cdc5d73c8312` | 131,229,656 |
+| `camera_motion_h3_lora_v1_3000_pruned.safetensors` | `loras/` | `/.autodl/63/dc/fe/63dcfeb6602169e3e21208bb8131eddd` | 155,109,680 |
+| `wushu_h3_r2v_v7_2000.safetensors` | `loras/` | `/.autodl/98/75/56/98755692d5b9d39e24d32b1c8a8415db` | 310,167,928 |
+| `minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors` | `loras/` | `/.autodl/5d/15/4f/5d154f81c058d6f4b84eb78895448c2a` | 1,956,193,000 |
+| `minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors` | `loras/` | `/.autodl/e6/b6/5f/e6b65f6e55d02b74568202dd72ffaf51` | 1,956,193,000 |
+| `受击反应(1).safetensors` | `loras/` | `/.autodl/af/1b/f2/af1bf2a60ae43b616790ed5f92f48355` | 38,815,768 |
+| `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors` | `loras/` | `/.autodl/5e/89/b7/5e89b7cc97dc51d936b93827948011f0` | 366,647,000 |
+
+公共库未找到 `H3_speed_slider_1.1_r.safetensors`，需要下载真实文件（10,093,479 字节，SHA-256 `84f94b49d9f6b778cdc17fdc37b71a5f8f400c3475d94cb5ffce547756a53b99`）：
+
+```bash
+curl -L -# -C - -o /root/tela-h3/studio/models/loras/H3_speed_slider_1.1_r.safetensors \
+  https://hf-mirror.com/RunningHubAI/rh-h3-speed-slider-1.1-lora/resolve/main/H3_speed_slider_1.1_r.safetensors
+sha256sum /root/tela-h3/studio/models/loras/H3_speed_slider_1.1_r.safetensors
+```
+
+```bash
+# 13 个已确认的社区权重（2 个全量主干 + 11 个 LoRA）
+for f in minimax_h3_fl2va_int8_convrot.safetensors minimax_h3_ref2va_int8_convrot.safetensors; do
+  ln -sfn "/.autodl/Comfy-Org/MiniMax-H3/diffusion_models/$f" /root/tela-h3/studio/models/diffusion_models/
+done
+ln -sfn /.autodl/fb/20/35/fb2035eba2328305180af5ed4986fc02 /root/tela-h3/studio/models/loras/wushu_action_v7_fl2va_aitoolkit_adaln_full-int8convrot_bf16te_2000step.safetensors
+ln -sfn /.autodl/c7/04/66/c704669dfa9d610114516c82a4000fa2 /root/tela-h3/studio/models/loras/H3_Combat_V2.safetensors
+ln -sfn /.autodl/b3/b8/30/b3b830291f5df8182827ac7b318c3002 /root/tela-h3/studio/models/loras/Motion_Repair_V2.safetensors
+ln -sfn /.autodl/ef/fb/88/effb88b97877e1ddb16e094fbbbe6186 /root/tela-h3/studio/models/loras/wushu_spatial_physics_clean_3000_pruned.safetensors
+ln -sfn /.autodl/e4/1d/d8/e41dd88134dfce38e0b1cdc5d73c8312 /root/tela-h3/studio/models/loras/h3-realism-people-t2v-i2v-r2v.safetensors
+ln -sfn /.autodl/63/dc/fe/63dcfeb6602169e3e21208bb8131eddd /root/tela-h3/studio/models/loras/camera_motion_h3_lora_v1_3000_pruned.safetensors
+ln -sfn /.autodl/98/75/56/98755692d5b9d39e24d32b1c8a8415db /root/tela-h3/studio/models/loras/wushu_h3_r2v_v7_2000.safetensors
+ln -sfn /.autodl/5d/15/4f/5d154f81c058d6f4b84eb78895448c2a /root/tela-h3/studio/models/loras/minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors
+ln -sfn /.autodl/e6/b6/5f/e6b65f6e55d02b74568202dd72ffaf51 /root/tela-h3/studio/models/loras/minimax_h3_fl2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors
+ln -sfn /.autodl/af/1b/f2/af1bf2a60ae43b616790ed5f92f48355 "/root/tela-h3/studio/models/loras/受击反应(1).safetensors"
+ln -sfn /.autodl/5e/89/b7/5e89b7cc97dc51d936b93827948011f0 /root/tela-h3/studio/models/loras/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors
+ls -L /root/tela-h3/studio/models/{diffusion_models,loras}/
+```
+
+- 判定依据：`H3_Combat_V2` 的 safetensors meta `name=doV2_copy`；`Motion_Repair_V2` 的 `name=fixv2`；`wushu_spatial_physics` 的 `source_file=wushu_spatial_physics_clean_000003000`；`camera_motion` 的 `source_file=yunjing2_camera_motion_lora_v1_000003000`；写实人像的 `base_model=minimax-h3-fl2va`、`trainer=minimax-h3-trainer`；功夫 V7 FL2VA 的 `ss_steps=2000` 与 kohya AdaLN 键。
+- `wushu_h3_r2v_v7_2000.safetensors` 已确认：`98/75/56/98755692d5b9d39e24d32b1c8a8415db` 的 SHA-256 与 HuggingFace 仓库 LFS 一致；同尺寸的 `b7/22/07/b722073c359713bb53552add799908a8` 不匹配，未使用。
+- 两段式新增 4 个公共库文件：两个加速 LoRA 的 SHA-256 与 `lightx2v/Minimax-h3-Turbo` LFS 一致；受击反应与 `RunningHubAI/rh-bunny-h3-impact-response-slider-lora` 的 `h3_Impact_Response_Slider.safetensors` 一致；DMAD rank 39 压缩版 metadata 为 `Dynamic resize with sv_fro: 0.95 from 384;`、平均 rank 39.40，与官方 `ZhengmingYu/DMAD` 的 `dmad_minimax_h3_4step_full_critic.safetensors` 小切片权重余弦 0.9605，公开仓库没有同名文件，尚未与 ShotVault 原始文件逐字节比对。
+
+> 待执行计划：未实现「启动时自动扫描公共模型库并建立软链」（含 hash 路径按大小与头部匹配），当前由部署者在实例上手动搜索并写死软链；自动化留待后续排期，`bootstrap.py` 的 `PUBLIC_MODEL_ROOTS` 旁有同内容注释。
 
 > 启动器通过 `is_public_model_link()` 识别指向公共库的只读软链，识别范围默认包含 `/.autodl-model/data`，其他平台可用 `TELA_PUBLIC_MODEL_ROOTS` 追加路径（`:` 分隔）。软链不满足条件时会自动回退到下载逻辑，不影响 DSW、仙宫云等原有部署。
 
@@ -304,3 +369,4 @@ df -h /
 | 启动器用了 `/tmp/tela-h3-runtime-*` | 没设置 `TELA_DATA_ROOT`，或磁盘低于阈值 | 设置 `TELA_DATA_ROOT=/root/tela-h3/studio`，模型就绪后阈值自动降为 8 GiB |
 | 模型判定失败但软链正常 | 软链名与权重清单不一致 | 对照 `MODEL_FILES`，两个 LoRA 是 `pika_h3_flex_*` |
 | 页面能开但生成失败 | 当前是无卡模式 | 切到 GPU 实例 |
+| 重启后页面报「缺 8 项」，`/api/health` 的 `data_root` 变成 `/tmp/tela-h3-runtime-*` | 模型软链指向 `/root/autodl-tmp/models`（重启后数据盘清空，软链失效）或漏建/缺软链；模型未就绪时空闲门槛按 90 GiB 检查，30G 系统盘不满足就回退临时目录并判定全部模型缺失 | 把软链改指向 `/.autodl/...` 公共挂载区（hash 路径见 2.3），确认 `model_files_ready` 为 True 后重启；`canvas.sh` 里也不要再设置已过时的 `TELA_PUBLIC_MODEL_ROOTS=/root/autodl-tmp/models` |

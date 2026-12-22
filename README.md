@@ -145,12 +145,12 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 | 设置 | 实际作用 |
 | --- | --- |
 | 主模型 `checkpoint` | H3 的主体权重负责生成视频和声音。文生可以选 FL2VA 或 Ref2VA，首尾帧使用 FL2VA，多参考使用 Ref2VA。随项目准备的两套主权重均为 INT8。 |
-| 推理方案 `inference` | 分「文戏快速」和「武戏」两组，见下表。皮卡文戏快速和 AnyFlow 2.0 用官方 LoRA 和 Tela 官方 preset；原版 H3 使用无 LoRA 的 32 步 Euler 配置；社区武戏档位按作者推荐配比堆叠多个 LoRA，默认 Euler 25 步、CFG 1.0、shift 12/3。默认设置交给 preset，服务启动参数不重复覆盖。 |
-| 适配权重 `lora` 与强度 `lora_strength` | LoRA 叠加在与之匹配的主模型上。皮卡和 AnyFlow LoRA 为少步生成训练，选择方案会加载对应文件；社区档位同时加载多个 LoRA，在加载时融合（fold），不占额外显存。默认强度 1.0；原版 H3 不加载 LoRA；社区档位里 `lora_strength` 是整组倍率，默认 1，整组总权重上限 1.65。 |
-| 采样步数 `steps` | H3 反复更新潜变量的次数。留空沿用方案调度。Pika 显式填写 6 步时仍沿用官方固定噪声表，其他自定义步数按方案参数计算。不同方案的步数不能直接比较生成质量。 |
-| 采样器 `sampler` 与引导 `cfg` | 采样器决定每步如何更新。可选 `lcm`、`euler`、`piflow`、`res_2s`、`euler_ancestral` 等；`res_2s` 为两阶段指数 RK 求解器，每步 2 次函数评估。CFG 越高通常越强调文字条件，也可能让结果变得不自然。使用分窗时 Tela 限制 CFG 不超过 1。 |
-| 调度 `shift` 与 `knots` | `shift` 分别调整视频与音频的噪声调度，例如 `12/3`。`knots` 直接指定递减的视频噪声表，以 0 结尾。三个数对应两步，和显式步数须一致。 |
-| 步间缓存 `step_cache` | 复用相邻采样步的结果提速，可选 `liteca`（LiteCa，25/32 步推荐）、`tea`、`taylor`，选「关闭」（`off`）停用。原版 H3 32 步和社区武戏 25 步默认用 `liteca`，文戏快速档默认关闭；留空按方案推荐值生效，显式填写优先。仅对 10 步以上的确定性采样生效，少步蒸馏和随机采样器会自动跳过；按单次生成传递，不重启推理服务。 |
+| 推理方案 `inference` | 分「文戏快速」和「武戏」两组，见下表。皮卡文戏快速和 AnyFlow 2.0 用官方 LoRA 和 Tela 官方 preset；原版 H3 使用无 LoRA 的 32 步 Euler 配置；普通社区武戏档位按作者推荐配比堆叠多个 LoRA，默认 Euler 25 步、CFG 1.0、shift 12/3；武戏双段组合与武戏双段提速组合（`combat`、`combat_fast`）按 ShotVault v5.8 武戏工作流的组合方式，用 Tela 原生两段式执行：第一段 CLI 跑高噪声步并写出 latent，第二段 serve 续跑低噪声步，两段使用各自的 LoRA 链、采样器和固定噪声表。默认设置交给 preset，服务启动参数不重复覆盖。 |
+| 适配权重 `lora` 与强度 `lora_strength` | LoRA 叠加在与之匹配的主模型上。皮卡和 AnyFlow LoRA 为少步生成训练，选择方案会加载对应文件；社区档位同时加载多个 LoRA，在加载时融合（fold），不占额外显存。默认强度 1.0；原版 H3 不加载 LoRA；社区档位里 `lora_strength` 是整组倍率，默认 1，普通社区档位整组总权重上限 1.65，两段式武戏档位同时作用于两段 LoRA 链且不受该上限约束。 |
+| 采样步数 `steps` | H3 反复更新潜变量的次数。留空沿用方案调度。Pika 显式填写 6 步时仍沿用官方固定噪声表，其他自定义步数按方案参数计算。不同方案的步数不能直接比较生成质量。两段式武戏档的步数由档位固定（8+6 或 6+6），界面禁用且接口拒绝显式传值。 |
+| 采样器 `sampler` 与引导 `cfg` | 采样器决定每步如何更新。可选 `lcm`、`euler`、`piflow`、`res_2s`、`euler_ancestral` 等；`res_2s` 为两阶段指数 RK 求解器，每步 2 次函数评估。CFG 越高通常越强调文字条件，也可能让结果变得不自然。使用分窗时 Tela 限制 CFG 不超过 1。两段式武戏档固定为第一段 `er_sde`、第二段 `lcm`，界面禁用且接口拒绝显式传值；CFG 可覆盖并同时作用于两段。 |
+| 调度 `shift` 与 `knots` | `shift` 分别调整视频与音频的噪声调度，例如 `12/3`。`knots` 直接指定递减的视频噪声表，以 0 结尾。三个数对应两步，和显式步数须一致。两段式武戏档使用固定噪声表和拆分点，`knots` 界面禁用且接口拒绝显式传值；`shift` 可覆盖并同时作用于两段。 |
+| 步间缓存 `step_cache` | 复用相邻采样步的结果提速，可选 `liteca`（LiteCa，25/32 步推荐）、`tea`、`taylor`，选「关闭」（`off`）停用。原版 H3 32 步和普通社区武戏 25 步默认用 `liteca`，文戏快速档和两段式武戏档默认关闭；两段式武戏档固定关闭、不发送 `step-cache`，接口也只接受留空或 `off`。留空按方案推荐值生效，显式填写优先。仅对 10 步以上的确定性采样生效，少步蒸馏和随机采样器会自动跳过；按单次生成传递，不重启推理服务。 |
 | 视频 VAE 编码 `vae_video_enc` | 把首尾帧和视觉参考转换成模型使用的潜变量，可选择 INT8 或 FP16。 |
 | 视频 VAE 解码 `vae_video_dec` | 把采样后的潜变量还原成画面。可选 INT8、INT8:BF16、INT4、FP16。INT4 依赖 SM 86/89；FP16 需要随启动器下载的 `vae/minimax_h3_video_vae_fp16.safetensors`，解码较慢但保留更多细节。 |
 | 成片压缩 `crf` 与 `pix_fmt` | H.264 的 CRF 为 0–51，越小压缩损失越少。4:2:0 播放兼容性更好，4:4:4 保留更多颜色细节。这两项按单次生成应用，不会重启推理服务。 |
@@ -161,15 +161,16 @@ Linux 上由次元创作自动启动 H3 时会执行 `bootstrap.py`，沿用 `TE
 | 文戏快速 | AnyFlow 2.0（4 步） | `anyflow` | 剪枝 FL2VA / Ref2VA + AnyFlow LoRA | Euler 4 步、CFG 1.0、shift 12/3（官方 preset） | — |
 | 武戏 | 原版 H3（32 步，无 LoRA） | `base` | 剪枝 FL2VA / Ref2VA | Euler 32 步、CFG 4.5、shift 6/3、LiteCa | — |
 | 武戏 | 功夫 V7 组合（25 步） | `wushu` | 全量 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3、LiteCa | `wushu_action` |
-| 武戏 | 打斗 V2 组合（25 步） | `combat` | 剪枝 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3、LiteCa | `prfight2` |
+| 武戏 | 武戏双段组合（8+6 步） | `combat` | 剪枝 FL2VA / Ref2VA | 两段式：一采 `er_sde` 8 步 → 二采 `lcm` 6 步，CFG 1.0、shift 12/3、固定噪声表、关闭步间缓存 | — |
+| 武戏 | 武戏双段提速组合（6+6 步） | `combat_fast` | 剪枝 FL2VA / Ref2VA | 两段式：一采 `er_sde` 6 步 → 二采 `lcm` 6 步，CFG 1.0、shift 12/3、提速噪声表、关闭步间缓存 | — |
 | 武戏 | 写实人像（25 步） | `realism` | 剪枝 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3、LiteCa | `r34l1sm` |
 | 武戏 | 运镜强化（25 步） | `camera` | 剪枝 FL2VA / Ref2VA | Euler 25 步、CFG 1.0、shift 12/3、LiteCa | `camera motion` |
 
-社区武戏档位需要手动下载社区权重（社区 LoRA 与功夫 V7 用的 2 个全量 34 GB 主干），不下载不影响文戏快速档和原版 H3；缺权重时提交前会拦下并列出缺少的文件。触发词只在真正发给 Tela 的请求里补到提示词开头，作品配方和标题保留原文。每个组合的 LoRA 配比、完整的 9 个文件清单、下载与校验命令见 [武戏社区模型下载指南](文档/武戏社区模型下载指南.md)。
+社区武戏档位需要手动下载社区权重（社区 LoRA 与功夫 V7 用的 2 个全量 34 GB 主干），不下载不影响文戏快速档和原版 H3；缺权重时提交前会拦下并列出缺少的文件。两段式武戏档位另需 5 个 LoRA（公开来源、大小与 SHA-256 见指南；其中 DMAD 4 步 LoRA 在 AutoDL 公共库使用按 metadata 与权重比对确认的 rank 39 压缩版），和已有的打斗 V2、动作连贯修复 V2 共 7 个；两段式使用 Tela 原生能力，不依赖 ShotVault 的 ComfyUI 节点或代码。触发词只在真正发给 Tela 的请求里补到提示词开头，作品配方和标题保留原文。每个组合的 LoRA 配比、完整文件清单、下载与校验命令见 [武戏社区模型下载指南](文档/武戏社区模型下载指南.md)。
 
-切换推理方案时会清空步数、采样器、CFG、shift、自定义噪声表、LoRA 强度和步间缓存，按新方案的推荐默认值生效（见上表「默认采样」）；主模型、视频 VAE 编解码、CRF 和像素格式等通用设置保持不变。武戏档位默认启用 LiteCa 步间缓存，需要基线对比时在「步间缓存」里选「关闭」。
+切换推理方案时会清空步数、采样器、CFG、shift、自定义噪声表、LoRA 强度和步间缓存，按新方案的推荐默认值生效（见上表「默认采样」）；主模型、视频 VAE 编解码、CRF 和像素格式等通用设置保持不变。普通武戏档位默认启用 LiteCa 步间缓存，需要基线对比时在「步间缓存」里选「关闭」；两段式武戏档位固定关闭步间缓存，旧草稿/次元创作记录里残留的步数、采样器、噪声表和步间缓存值会被忽略或清空。
 
-例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。武戏可以先用「打斗 V2 组合」试（只需几百 MB 的 LoRA），要更完整的动作表现再按指南准备「功夫 V7 组合」。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [武戏社区模型下载指南](文档/武戏社区模型下载指南.md) · [Tela v0.5.25 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.25/docs/cli.md)
+例如多参考选择 Ref2VA、AnyFlow、6 步、INT8 解码。切换到 8 步对比时可以保留模型、解码、种子、尺寸和素材。AnyFlow 需要在模型目录准备对应的适配权重。首尾帧使用 FL2VA 主权重与 T2VA 适配器，多参考使用 Ref2VA 主权重与 Ref2VA 适配器。武戏可以先用「武戏双段提速组合」快速试构图和动作（需 7 个 LoRA），正式出片用「武戏双段组合」，要更完整的动作表现再按指南准备「功夫 V7 组合」。 [AnyFlow 文件](文档/仙宫云部署.md#anyflow-20-四步蒸馏适配器) · [武戏社区模型下载指南](文档/武戏社区模型下载指南.md) · [Tela v0.5.25 CLI 参考](https://github.com/sfumato-ai/tela/blob/v0.5.25/docs/cli.md)
 
 ## 视频 API 与协议
 
@@ -311,7 +312,7 @@ PY
 - `代码/` 目录中，`start.sh` 是启动入口，`bootstrap.py` 负责安装和下载，`doctor.sh` 检查 Python、Tela、GPU 以及次元创作需要的 Node、pnpm 和构建产物。
 - `server.py` 提供页面接口和模型切换。`index.html`、`studio.css` 和 `studio.js` 是网页三件套，一起部署。`video_api.py` 提供 Sora 兼容接口，`video_jobs.py` 管理两者共用的任务队列。`inference_profiles.py` 集中定义社区武戏档位的权重组合、默认采样参数和触发词。
 - 文生和图生使用 FL2VA，多参考使用 Ref2VA，切换主模型时会重新加载。
-- 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用；CRF、像素格式和步间缓存作为单次生成参数传递，不触发推理服务重启。多参考皮卡与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA 皮卡使用官方 LoRA 和固定噪声表。Tela v0.5.23 起 `/render` 默认关闭，Studio 启动 `tela serve` 时带 `--allow-legacy-render` 显式开启。社区武戏档位不走 preset，按 `inference_profiles.py` 组合主模型和多个 `--lora 文件:强度:fold` 启动参数；缺社区权重时自检和提交前都会提示。保存的作品可复用其推理、解码和成片设置。
+- 独立设置由 Studio 校验并落实为 Tela 参数。模型、采样或解码配置变化时重新启动推理进程，相同配置时复用；CRF、像素格式和步间缓存作为单次生成参数传递，不触发推理服务重启。多参考皮卡与 AnyFlow 默认通过 `/render` 使用 Tela 官方 preset，FL2VA 皮卡使用官方 LoRA 和固定噪声表。Tela v0.5.23 起 `/render` 默认关闭，Studio 启动 `tela serve` 时带 `--allow-legacy-render` 显式开启。普通社区武戏档位不走 preset，按 `inference_profiles.py` 组合主模型和多个 `--lora 文件:强度:fold` 启动参数；两段式武戏档位第一段用 `tela render --stop-after-step` 跑高噪声段并写出临时 latent，第二段用 `tela serve` 的 `canvas=` 与 `resume-step=` 续跑低噪声段，两段共用同一个非 0 种子和同一张噪声表；缺社区权重时自检和提交前都会提示。保存的作品可复用其推理、解码和成片设置。
 
 [Tela v0.5.25](https://github.com/sfumato-ai/tela/releases/tag/v0.5.25) · [Tela 使用文档](https://github.com/sfumato-ai/tela/blob/v0.5.25/docs/cli.md) · [AnyFlow 2.0 适配器](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) · [ModelScope H3 权重](https://modelscope.cn/models/Comfy-Org/MiniMax-H3) · [Pika H3 Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex)
 
@@ -324,4 +325,5 @@ PY
 - `代码/infinite-canvas/`：次元创作，基于 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas) 二次开发，遵循上游 MIT 许可证，保留原作者版权声明与页面标识。
 - `代码/vendor/`：Bootstrap 5.3.3 与 Bootstrap Icons 1.11.3，遵循各自 MIT 许可证。
 - Tela 预编译包与 H3 模型权重不随本仓库分发，按部署文档从官方渠道下载。
-- 社区武戏权重不随本仓库分发，按 [武戏社区模型下载指南](文档/武戏社区模型下载指南.md) 手动下载：`Jojocodex/wushu-action-v7-minimax-h3-fl2va-ref2va-lora`、`JOKER141/MiniMax-H3-Combat-Base-V2`、`JOKER141/MiniMax-H3-General-Motion-Continuity-Repair`、`fal/MiniMax-H3-Realism-People-LoRA` 遵循 MiniMax H3 社区许可证；`Jojocodex/minimax-h3-spatial-physics-lora`、`Jojocodex/minimax-h3-Camera-Motion-lora` 遵循 Apache-2.0。
+- 社区武戏权重不随本仓库分发，按 [武戏社区模型下载指南](文档/武戏社区模型下载指南.md) 手动下载：`Jojocodex/wushu-action-v7-minimax-h3-fl2va-ref2va-lora`、`JOKER141/MiniMax-H3-Combat-Base-V2`、`JOKER141/MiniMax-H3-General-Motion-Continuity-Repair`、`fal/MiniMax-H3-Realism-People-LoRA` 遵循 MiniMax H3 社区许可证；`Jojocodex/minimax-h3-spatial-physics-lora`、`Jojocodex/minimax-h3-Camera-Motion-lora` 遵循 Apache-2.0。两段式武戏档位新增的 5 个第三方 LoRA 中，`lightx2v/Minimax-h3-Turbo` 的两个加速 LoRA 遵循 MiniMax H3 社区许可证，受击反应、运动滑块和 DMAD 压缩版权限以各自发布页为准；DMAD 4 步 LoRA 在公开仓库没有同名文件，AutoDL 公共库版本来源已按 metadata 与权重比对核验，使用前请自行确认。
+- 两段式武戏档位的参数组合参考 [AharaOoO/ComfyUI-Acheng-ShotVault](https://github.com/AharaOoO/ComfyUI-Acheng-ShotVault)（GPL-3.0）；本项目只提取其工作流参数（LoRA 链、噪声表、拆分点、采样器）并用 Tela 原生能力实现，未复制或移植其代码。

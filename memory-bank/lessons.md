@@ -40,6 +40,8 @@ UI 只读验收可以使用静态 `index.html` 加无头浏览器，不需要加
 
 本地实现已改为按需加载、预算可选及进程级卸载；入口、作者 6GB 案例来源、更新步骤与真实 GPU 验证边界统一记在配套资产 README 的共用功能与 [DSW 部署文档](../文档/DSW部署.md)。启动检查不能继续硬性要求 24GB，否则会拦截已经提供的低显存预算入口。480P 降低像素相关工作区开销，不能代替权重驻留预算。
 
+Tela v0.5.25 的 `auto` 不是固定 24G：`libtela.so` 的 `tela::vram::usable_bytes` 实时读 `cudaMemGetInfo` 并与 NVML 取较小值、加回自身占用，按可用显存留安全余量（≤8 GiB 留 1/16，更大留 512 MiB，低于 128 MiB 返回 0），`assuming 24 GiB` 只在 CUDA/NVML 查询失败时兜底。日志里的 `peak_vram=24.22GiB` 是单次渲染的实测峰值，不代表预算上限；同一台 31.4 GiB 的 RTX 5090 D 上打斗 V2 任务峰值到 28.92 GiB（29,516 MiB），`resident=50/50`。排查 `--vram-budget auto` 是否被限制时看 `tela.log` 的 `peak_vram`/`vram_plan` 与 `nvidia-smi` 实占，不要拿空闲常驻约 24.8 GB 或单次峰值当上限。Studio 与次元创作界面目前只有自动/6/8/12/16gb 选项，没有 24gb/32gb 档。
+
 ## DSW 视频生成超时
 
 旧版同步生成请求曾被 DSW 网关以 504 关闭，后台约 101.8 秒后仍生成 864×480、3.04 秒视频，写回响应时日志报 `BrokenPipeError`。排查先对照 Studio 日志与临时输出，再决定是否重试。后台任务版改为提交返回 202、后续请求查询进度，同一浏览器标签页刷新后可继续跟踪。现版将任务落 SQLite，临时盘保留时，排队任务可跨 Studio 服务重启恢复。用法见配套资产 README 的共用功能与 API 接入。
@@ -136,8 +138,26 @@ v0.5.23 起 `/render` 默认返回 404，必须在 `tela serve` 启动参数里�
 
 Tela `/free` 成功后进程保留、显存释放，Studio 把状态置为 `parked`，`health()` 对外映射为 `idle`；下次生成约 0.5 秒恢复，重复释放幂等。只有 `/free` 不可用或进程不存在时才回退为卸载进程，此时页面提示「已卸载 Tela 模型」。生成中调用 `/api/free` 应返回 409。
 
+Tela v0.5.25 两段式原生用法（2026-12-20 复核源码确认）：第一段 `tela render ... --stop-after-step N -o pass1.safetensors` 只跑前 N 步，`-o` 指向 `.safetensors` 时自动按 latent 输出（追加 one-shot 并关闭解码），文件内是含 audio latent 的 `tela_av_latent_v1`；第二段走 `tela serve --allow-legacy-render` 的 `POST /render`，`options` 是 `key=value` 数组，追加 `canvas=<pass1.safetensors>` 与 `resume-step=N`，serve 会重新做 conditioning，再按 `knots[N:]` 从 latent 续跑。`resume-step` 要求 canvas 是 latent 文件、denoise 不小于 1、`resume-step < 总步数`，且两段必须传同一张完整 `--knots` 表和同一个非 0 seed（CLI 未给 seed 会随机）。CLI 参数顺序上 `--knots` 必须排在会清空 knots 的 `--shift`/`--sampler` 之前（`tela_model_args` 现有顺序满足）。社区 LoRA 文件必须平铺在 `models/loras/` 根目录并用裸文件名引用，带子目录的相对路径 Tela 不会自动到 loras 下找；`受击反应(1).safetensors` 这类含中文括号的文件名要原样传入。两段式档位不要发送 `step-cache`：LiteCa 在 stop-after-step 与随机采样器下本来会自动停用，且两段缓存状态无法连续。
+
+H3 V2 `/v2/video_generation` 的 `extensions.seed` 由 `server.py::submit_render` 严格校验整数类型（`isinstance(seed, int)`），次元创作输入框得到的种子是字符串，`hailuo.ts` 原样放进 `extensions.seed` 必然 400「随机种子须为 -1 或 0 到 4294967295」，看起来像“发不出去”且复用参数后会一直复现。修复：`video_api.py::create_h3_v2` 把纯整数文本（`re.fullmatch(r"\s*-?\d+\s*")`）转成 int，`hailuo.ts` 发送 `Number.isInteger(seed) ? seed : options.h3Seed`；`call-scripts.test.ts` 的期望类型同步改为数字。新增 H3 扩展字段时注意次元创作选项值一律为字符串，协议测试只比对请求体、不经过 `server.py` 校验，服务端类型或范围问题要在两端都核对。
+
 ## 社区武戏档位
 
 社区权重（功夫 V7、打斗 V2、动作连贯修复 V2、空间物理、写实人像、运镜强化及 Comfy-Org 全量主干）均来自 HuggingFace 社区仓库，原作者只在 ComfyUI 工作流里验证过，没有 Tela v0.5.8 的适配结论。接入时先跑 480P 短片段验证 `--lora <文件>:<强度>:fold` 和全量主干能否正常加载出片，再谈效果对比。功夫 V7 的 FL2VA LoRA 是 bf16 文本编码器训练的（文件名带 `bf16te`），Studio 默认 int8 编码器，效果可能有差异；多参考 LoRA 0.75 是按 FL2VA 比例暂定的初始值。
 
 34 GB 的全量主干用 `hf-mirror.com` + `aria2c -x16 -s16 -k1M --continue=true` 下载，后台跑时用 `setsid --wait aria2c ... > /tmp/<名>.log 2>&1 &` 再 `tail -f --pid=<pid> <日志>`，这样即使 `setsid` 在作业控制下 fork 出子进程，`tail -f` 也会等到 aria2 结束；不用 `--wait` 时 `$!` 可能立刻退出导致看不到进度。
+
+## AutoDL 部署与公共模型库
+
+AutoDL 公共模型库位于 `/.autodl`（符号链接到 `/.autodl-model/data`，只读挂载），是实例级按需挂载：控制台点「使用模型」并重启后才会出现，只能查当前实例已挂载的内容。实例盘 `/root/autodl-tmp` 重启会被清空，原先指向 `/root/autodl-tmp/models/...` 的 `models/` 软链重启后全部悬空 → `model_files_ready()` 返回 False → `required_free_gib()` 从 8 抬到 90（`90 - installed_gib`），系统盘不足 90 GiB 时 `choose_data_root()` 失败并回退 `/tmp/tela-h3-runtime-*`，页面呈现「缺 8 项」。修复：把 `models/` 软链改指 `/.autodl-model/data/...`（或保留实例盘真实文件），再用 `bootstrap.model_files_ready(Path("/root/tela-h3/studio"))` 与 `required_free_gib` 复核，并删除启动脚本里过时的 `TELA_PUBLIC_MODEL_ROOTS=/root/autodl-tmp/models`。
+
+挂载区部分文件只有 hash 路径（`/.autodl/<a>/<b>/<c>/<32位hex>`），hash 是文件内容 md5（已验证 `c704669…` 的 md5 等于其文件名），不是原文件名的 md5。判定归属靠文件字节数 + safetensors 头/元数据（`__metadata__` 的 `name`、`source_file`、`ss_base_model_version` 等）：体积唯一的（如 video VAE int8 2,811,065,184 字节）按体积即可；同体积的（两个 Pika LoRA 均 1,956,172,304 字节）拿头哈希与实例已有的同名文件逐个比对，剩下的同尺寸文件互相对应，任取其一。同尺寸有多个候选且内容不同时（155,110,272 字节的 5 个 LoRA 候选、310,167,928 字节的 2 个候选，头哈希相同但 `cmp` 不同），不能任取，必须靠元数据或外部仓库哈希区分；本地无法判定时先不挂并说明。挂载区还有大量名字相近但尺寸不同的社区/量化变体，不能只按名字相似就认。本次未查任何外部接口（ModelScope 等），用户明确要求只基于挂载区/实例本地判断。
+
+2026-12-21 补充：空 metadata 且同尺寸的候选不能靠猜，也不要停在“无法判定”：用上游 HuggingFace API 的 LFS SHA-256 直接对比（`wushu_h3_r2v_v7_2000.safetensors` 的 `98/75/56/...` 匹配、`b7/22/07/...` 不匹配），或读取少量 `lora_A`/`lora_B` 行做余弦比对（AutoDL 公共库 DMAD rank 39 压缩版与官方 `dmad_minimax_h3_4step_full_critic.safetensors` 小切片余弦 0.9605，平均 rank 39.40、metadata `sv_fro: 0.95 from 384`）。公网无同名文件时，在文档中明确写出映射依据和未逐字节比对的边界，不要把它写成原文件。
+
+通过 Windows 上 Git Bash 跑 Python(paramiko) 或 OpenSSH 连接实例时，远端路径参数会被 MSYS 改写为 `C:/Program Files/Git/...`，设 `MSYS_NO_PATHCONV=1`（及 `MSYS2_ARG_CONV_EXCL='*'`）。paramiko SFTP 默认单流约 0.6 MiB/s，开 `SFTPFile.set_pipelined(True)` 后 4–5 MiB/s（501 MB 包约 2 分钟）；上传后远端 `sha256sum` 与本地比对再使用。PowerShell 打包脚本在受限策略下用 `-ExecutionPolicy RemoteSigned -File` 即可，避开 `Bypass`。
+
+实例内存以 cgroup 限额为准（`/sys/fs/cgroup/memory.max`，无卡实例仅 2 GiB，宿主 `free` 可能显示数百 GB）。这种实例上跑 `pnpm build:cli` 会被 OOM 杀（exit 137），要本地构建后上传完整 `apps/cli/dist`（约 358 文件，不能只传 `index.js`），先备份旧 `dist` 再解压覆盖。`/usr/local/bin/pnpm` 是指向 `/usr/local/lib/pnpm/package/bin/pnpm.cjs` 的软链，非登录 shell 可能报 command not found。
+
+通过 SSH 非交互重启 Studio：不要用 `pkill -f`，远程命令字符串本身会被匹配导致杀掉会话；用 Python 读 `/proc/*/cmdline`，跳过自身与祖先进程，只对 argv 中含独立脚本参数（如 `*/server.py`、`*/bootstrap.py`、`*/portal.py`、`*/apps/cli/dist/index.js`）的进程发 SIGTERM，确认端口释放后 `setsid nohup bash /root/start.sh > /root/tela-h3/start.log 2>&1 < /dev/null &`，再轮询 `http://127.0.0.1:7860/api/health`（有 Tela 安装/解压时约 20 秒以上才 ok）；无 GPU 实例正常表现是 `ok:true`、`ready:false`、`gpu` 自检 warn。

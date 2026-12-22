@@ -37,9 +37,11 @@
   // 推理方案显示名称与社区档位标记：首屏兜底，读取 /api/inference-profiles 后按服务端元数据更新
   var INFERENCE_NAMES = {
     default: '皮卡文戏快速', pika: '皮卡文戏快速', anyflow: 'AnyFlow 2.0', base: '原版 H3',
-    wushu: '功夫 V7 组合', combat: '打斗 V2 组合', realism: '写实人像', camera: '运镜强化'
+    wushu: '功夫 V7 组合', combat: '武戏双段组合', combat_fast: '武戏双段提速组合', realism: '写实人像', camera: '运镜强化'
   };
-  var COMMUNITY_PROFILES = { wushu: 1, combat: 1, realism: 1, camera: 1 };
+  var COMMUNITY_PROFILES = { wushu: 1, combat: 1, combat_fast: 1, realism: 1, camera: 1 };
+  // 两段式武戏档位：分段、采样器与噪声表由档位固定，界面禁止单独覆盖
+  var STAGED_PROFILES = { combat: 1, combat_fast: 1 };
   // 切换推理方案时清空的采样参数，让新方案的推荐默认值生效
   var PROFILE_RESET_FIELDS = ['steps', 'sampler', 'cfg', 'shift', 'knots', 'lora_strength', 'step_cache'];
   // 服务端 inference_profiles.py 提供的方案元数据：分组、名称、默认采样和步间缓存推荐
@@ -581,6 +583,8 @@
       var entry = meta.profiles[id] || {};
       if (entry.label) INFERENCE_NAMES[id] = entry.label;
       if (entry.community) COMMUNITY_PROFILES[id] = 1;
+      if (entry.staged) STAGED_PROFILES[id] = 1;
+      else delete STAGED_PROFILES[id];
     });
     var select = $('quality');
     var chosen = select.value;
@@ -613,6 +617,7 @@
   function syncInferenceControls() {
     var profile = $('quality').value;
     var entry = profileEntry(profile);
+    var staged = Boolean(STAGED_PROFILES[profile]);
     var checkpoint = $('checkpoint');
     var supported = state.mode === 'image' ? 'fl2va' : 'ref2va';
     checkpoint.options[0].textContent = state.mode === 'references' ? '自动（Ref2VA）' : '自动（FL2VA）';
@@ -620,23 +625,40 @@
       option.disabled = Boolean(option.value) && state.mode !== 'text' && option.value !== supported;
     });
     if (checkpoint.selectedOptions[0] && checkpoint.selectedOptions[0].disabled) checkpoint.value = '';
+    var stepsInput = $('steps');
+    var samplerSelect = $('sampler');
+    var knotsInput = $('knots');
+    var stepCacheSelect = $('step_cache');
     if (entry && entry.sampling) {
       var defaults = entry.sampling;
-      $('steps').placeholder = '默认 ' + defaults.steps;
-      $('sampler').options[0].textContent = '方案默认（' + defaults.sampler + '）';
+      stepsInput.placeholder = staged ? '固定 ' + defaults.steps + ' 步（两段）' : '默认 ' + defaults.steps;
+      samplerSelect.options[0].textContent = (staged ? '固定（' : '方案默认（') + defaults.sampler + '）';
       $('cfg').placeholder = '默认 ' + defaults.cfg;
       $('shift').placeholder = '默认 ' + defaults.shift;
       var cache = defaults.step_cache;
-      $('step_cache').options[0].textContent = cache && cache !== 'off'
+      stepCacheSelect.options[0].textContent = cache && cache !== 'off'
         ? '方案默认（' + (STEP_CACHE_NAMES[cache] || cache) + '）'
         : '默认（关闭）';
     }
+    ['steps', 'sampler', 'knots', 'step_cache'].forEach(function (id) {
+      var field = $(id);
+      field.disabled = staged;
+      if (staged) field.value = '';
+    });
+    stepsInput.title = staged ? '两段式武戏档位的分段与总步数由档位固定。' : '每次生成更新潜变量的次数。留空使用方案默认值。';
+    samplerSelect.title = staged ? '两段式武戏档位固定为 er_sde → lcm。' : '决定每一步如何更新潜变量。';
+    knotsInput.title = staged ? '两段式武戏档位使用档位自带的固定噪声表。' : '使用 0 到 1 的递减数值，以 0 结尾。';
+    stepCacheSelect.title = staged
+      ? '两段式武戏档位固定关闭步间缓存。'
+      : '复用相邻采样步的结果提速；原版 H3 32 步和社区武戏 25 步默认用 LiteCa，选「关闭」可停用；少步蒸馏方案会自动跳过。';
     var loraStrength = $('lora_strength');
     loraStrength.disabled = profile === 'base';
     loraStrength.placeholder = COMMUNITY_PROFILES[profile] ? '组合倍率 1' : '默认 1';
-    loraStrength.title = COMMUNITY_PROFILES[profile]
-      ? '作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。'
-      : '决定适配权重对主模型的影响。';
+    loraStrength.title = staged
+      ? '作为两段 LoRA 链的整组倍率，默认 1 就是武戏工作流配比；两段式档位不设 1.65 上限。'
+      : COMMUNITY_PROFILES[profile]
+        ? '作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。'
+        : '决定适配权重对主模型的影响。';
   }
 
   /** 清空手动调整过的采样参数，让切换后的推理方案使用推荐默认值 */
@@ -1596,7 +1618,12 @@
     var inference = recipe.inference_options || {};
     var profile = inference.inference || recipe.quality || 'default';
     var steps = job.result && job.result.steps || inference.steps ||
-      { anyflow: 4, base: 32, high: 8, wushu: 25, combat: 25, realism: 25, camera: 25 }[profile] || 6;
+      { anyflow: 4, base: 32, high: 8, wushu: 25, combat: 14, combat_fast: 12, realism: 25, camera: 25 }[profile] || 6;
+    var profileEntryMeta = profileEntry(profile);
+    var stages = profileEntryMeta && profileEntryMeta.sampling && profileEntryMeta.sampling.stages;
+    var stepsText = stages
+      ? stages.map(function (stage) { return stage.steps; }).join('+') + ' 步'
+      : steps + ' 步';
     var checkpoint = inference.checkpoint;
     if (!checkpoint || checkpoint === 'auto') {
       checkpoint = recipe.mode === 'references' || (recipe.mode === 'image' && !inference.inference && profile === 'anyflow') ? 'ref2va' : 'fl2va';
@@ -1605,7 +1632,7 @@
       ['来源', job.origin || 'Studio'],
       ['规格', [MODE_NAME[job.mode], job.size ? job.size.replace('x', '×') : '', secondsText(job.target_seconds)].filter(Boolean).join(' · ')],
       ['完成时间', completed],
-      ['推理设置', [checkpoint.toUpperCase(), INFERENCE_NAMES[profile] || INFERENCE_NAMES.pika, steps + ' 步', 'VAE 解码 ' + (inference.vae_video_dec || 'int8').toUpperCase()].join(' · ')],
+      ['推理设置', [checkpoint.toUpperCase(), INFERENCE_NAMES[profile] || INFERENCE_NAMES.pika, stepsText, 'VAE 解码 ' + (inference.vae_video_dec || 'int8').toUpperCase()].join(' · ')],
       ['运行设置', String(recipe.vram_budget || 'auto').toUpperCase() + ' · Spark ' + (recipe.spark ? '开' : '关')],
       ['随机种子', recipe.seed === -1 ? '随机（-1）' : String(recipe.seed)],
       ['输出声音', audioName]

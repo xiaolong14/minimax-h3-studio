@@ -27,6 +27,7 @@ from inference_profiles import (
     community_missing_by_profile,
     missing_community_files,
     profile_sampling,
+    profile_steps_text,
 )
 
 LOG = applog.Log("preflight")
@@ -87,7 +88,7 @@ PROFILE_LABELS = {
     "high": "Pika 8 步",
     "anyflow": f"AnyFlow 2.0（{profile_sampling('anyflow')['steps']} 步）",
     "base": f"原版 H3（{profile_sampling('base')['steps']} 步）",
-    **{name: f"{spec['label']}（{profile_sampling(name)['steps']} 步）" for name, spec in COMMUNITY_PROFILES.items()},
+    **{name: f"{spec['label']}（{profile_steps_text(name)} 步）" for name, spec in COMMUNITY_PROFILES.items()},
 }
 
 REQUIRED_VENDOR = (

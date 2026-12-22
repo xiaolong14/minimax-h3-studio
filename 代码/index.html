@@ -294,7 +294,8 @@
                     <optgroup label="武戏">
                       <option value="base">原版 H3（32 步，无 LoRA）</option>
                       <option value="wushu">功夫 V7 组合（25 步）</option>
-                      <option value="combat">打斗 V2 组合（25 步）</option>
+                      <option value="combat">武戏双段组合（8+6 步）</option>
+                      <option value="combat_fast">武戏双段提速组合（6+6 步）</option>
                       <option value="realism">写实人像（25 步）</option>
                       <option value="camera">运镜强化（25 步）</option>
                     </optgroup>
@@ -318,7 +319,7 @@
                 </div>
                 <div class="adv-field">
                   <label for="steps">采样步数</label>
-                  <input id="steps" data-h3-option title="每次生成更新潜变量的次数。留空使用方案默认值。" type="number" min="1" placeholder="方案默认">
+                  <input id="steps" data-h3-option title="每次生成更新潜变量的次数。留空使用方案默认值；两段式武戏档位由档位固定。" type="number" min="1" placeholder="方案默认">
                 </div>
                 <div class="adv-field">
                   <label for="vae_video_dec">视频 VAE 解码</label>
@@ -381,7 +382,7 @@
                 <div class="adv-grid">
                   <div class="adv-field">
                     <label for="sampler">采样器</label>
-                    <select id="sampler" class="mini-select" data-h3-option title="决定每一步如何更新潜变量。">
+                    <select id="sampler" class="mini-select" data-h3-option title="决定每一步如何更新潜变量。两段式武戏档位固定为 er_sde → lcm。">
                       <option value="">方案默认</option>
                       <option value="lcm">lcm</option>
                       <option value="euler">euler</option>
@@ -405,15 +406,15 @@
                   </div>
                   <div class="adv-field">
                     <label for="knots">自定义噪声表</label>
-                    <input id="knots" data-h3-option title="使用 0 到 1 的递减数值，以 0 结尾。" type="text" placeholder="例如 1,0.5,0">
+                    <input id="knots" data-h3-option title="使用 0 到 1 的递减数值，以 0 结尾。两段式武戏档位使用档位自带的固定噪声表。" type="text" placeholder="例如 1,0.5,0">
                   </div>
                   <div class="adv-field">
                     <label for="lora_strength">LoRA 强度</label>
-                    <input id="lora_strength" data-h3-option title="决定适配权重对主模型的影响；社区档位里是整组 LoRA 的倍率。" type="number" step="any" placeholder="默认 1">
+                    <input id="lora_strength" data-h3-option title="决定适配权重对主模型的影响；社区档位里是整组 LoRA 的倍率，两段式武戏档位同时作用于两段 LoRA 链。" type="number" step="any" placeholder="默认 1">
                   </div>
                   <div class="adv-field">
                     <label for="step_cache">步间缓存</label>
-                    <select id="step_cache" class="mini-select" data-h3-option title="复用相邻采样步的结果提速；原版 H3 32 步和社区武戏 25 步默认用 LiteCa，选「关闭」可停用；少步蒸馏方案会自动跳过。">
+                    <select id="step_cache" class="mini-select" data-h3-option title="复用相邻采样步的结果提速；原版 H3 32 步和社区武戏 25 步默认用 LiteCa，选「关闭」可停用；少步蒸馏方案与两段式武戏档位会自动使用关闭。">
                       <option value="">方案默认</option>
                       <option value="off">关闭</option>
                       <option value="liteca">LiteCa（25/32 步推荐）</option>
@@ -446,8 +447,8 @@
               <details class="adv-inference">
                 <summary>LoRA 和预设说明</summary>
                 <p class="adv-help">LoRA 是叠加到 H3 主模型上的适配权重。文戏快速档用较少的步数出片：皮卡文戏快速（6 步）适合日常文戏，AnyFlow 2.0（4 步）更快。原版 H3（32 步）不加载 LoRA。</p>
-                <p class="adv-help">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时会自动把触发词补到提示词开头。社区权重需要按《武戏社区模型下载指南》手动下载，缺少时会在提交前提示。原版 H3 与社区武戏档位默认启用 LiteCa 步间缓存，可在「步间缓存」里改为关闭。</p>
-                <p class="adv-help">预设组合了适配权重、采样器与默认步数。可以单独覆盖步数和 VAE 精度。LoRA 强度在原版 H3 下不生效；社区档位里它表示整组 LoRA 的倍率。首尾帧用 FL2VA，多参考用 Ref2VA。</p>
+                <p class="adv-help">武戏档位用社区模型：功夫 V7 组合、武戏双段组合（8+6 步）、武戏双段提速组合（6+6 步）、写实人像、运镜强化。功夫 V7、写实人像、运镜强化用 Euler 25 步、CFG 1.0、shift 12/3，提交时会自动把触发词补到提示词开头。两段式武戏档位按 ShotVault 武戏工作流组合：一采 er_sde 跑高噪声段（8 步或 6 步），二采 lcm 跑低噪声段（6 步），两段共用同一张噪声表与种子，固定关闭步间缓存。社区权重需要按《武戏社区模型下载指南》手动下载，缺少时会在提交前提示。原版 H3 与 25 步社区武戏档位默认启用 LiteCa 步间缓存，可在「步间缓存」里改为关闭。</p>
+                <p class="adv-help">预设组合了适配权重、采样器与默认步数。可以单独覆盖步数和 VAE 精度。LoRA 强度在原版 H3 下不生效；社区档位里它表示整组 LoRA 的倍率，两段式武戏档位同时作用于两段 LoRA 链。首尾帧用 FL2VA，多参考用 Ref2VA。</p>
               </details>
               <div class="adv-audio" id="sourceAudioArea">
                 <button class="attach-btn" type="button" data-attach="sourceAudio"><i class="bi bi-music-note-beamed"></i>输入音频</button>

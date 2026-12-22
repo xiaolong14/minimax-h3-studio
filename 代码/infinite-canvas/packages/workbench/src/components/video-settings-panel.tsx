@@ -25,12 +25,14 @@ const h3Samplers: [string, string][] = [["", "方案默认"], ...[
 ].map((name): [string, string] => [name, name])];
 // 各推理方案的推荐采样默认值，仅用于界面占位提示，留空时由 Studio 按方案套用
 // 原版 H3 与社区武戏档位默认开启 LiteCa 步间缓存，选「关闭」（off）可停用
+// 两段式武戏档位（combat / combat_fast）固定分段、采样器、噪声表并关闭步间缓存
 const h3ProfileDefaults: Record<string, { steps: number; sampler: string; cfg: string; shift: string; stepCache?: string }> = {
     pika: { steps: 6, sampler: "lcm", cfg: "1.0", shift: "12/3" },
     anyflow: { steps: 4, sampler: "euler", cfg: "1.0", shift: "12/3" },
     base: { steps: 32, sampler: "euler", cfg: "4.5", shift: "6/3", stepCache: "liteca" },
     wushu: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
-    combat: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
+    combat: { steps: 14, sampler: "er_sde → lcm", cfg: "1.0", shift: "12/3" },
+    combat_fast: { steps: 12, sampler: "er_sde → lcm", cfg: "1.0", shift: "12/3" },
     realism: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
     camera: { steps: 25, sampler: "euler", cfg: "1.0", shift: "12/3", stepCache: "liteca" },
 };
@@ -56,11 +58,12 @@ type VideoSettingsPanelProps = {
 export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatchChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
     const h3Mode = getH3VideoMode(config, model);
     const h3Profile = config.h3Inference || (config.h3Quality === "anyflow" ? "anyflow" : "pika");
-    const communityProfile = ["wushu", "combat", "realism", "camera"].includes(h3Profile);
+    const communityProfile = ["wushu", "combat", "combat_fast", "realism", "camera"].includes(h3Profile);
+    const stagedProfile = h3Profile === "combat" || h3Profile === "combat_fast";
     const profileDefaults = h3ProfileDefaults[h3Profile] ?? h3ProfileDefaults.pika;
     const recommendedStepCache = profileDefaults.stepCache;
     const defaultH3Steps = h3Profile === "pika" && !config.h3Inference && config.h3Quality === "high" ? 8 : profileDefaults.steps;
-    const samplerOptions: [string, string][] = [["", `方案默认（${profileDefaults.sampler}）`], ...h3Samplers.slice(1)];
+    const samplerOptions: [string, string][] = [["", stagedProfile ? `固定（${profileDefaults.sampler}）` : `方案默认（${profileDefaults.sampler}）`], ...h3Samplers.slice(1)];
     const h3Value = (key: H3InferenceKey) => config[key] ?? "";
     const updateH3Value = (key: H3InferenceKey) => (value: string) => onConfigChange(key, value);
     const changeH3Profile = (value: string) => {
@@ -152,13 +155,14 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                             <H3Select label="推理方案" value={h3Profile}
                                 options={[
                                     ["pika", "皮卡快速 6 步"], ["anyflow", "AnyFlow 4 步"],
-                                    ["base", "原版 H3 32 步"], ["wushu", "功夫 V7 25 步"], ["combat", "打斗 V2 25 步"],
-                                    ["realism", "写实人像 25 步"], ["camera", "运镜强化 25 步"],
+                                    ["base", "原版 H3 32 步"], ["wushu", "功夫 V7 25 步"], ["combat", "武戏双段 8+6 步"],
+                                    ["combat_fast", "武戏双段提速 6+6 步"], ["realism", "写实人像 25 步"], ["camera", "运镜强化 25 步"],
                                 ]}
-                                help="文戏快速档用较少步数出片：皮卡快速、AnyFlow；武戏档包括原版 H3 和社区组合（功夫 V7、打斗 V2、写实人像、运镜强化），社区权重需在 Studio 按《武戏社区模型下载指南》下载。切换推理方案会清空已填的采样参数，改用新方案推荐默认值。"
+                                help="文戏快速档用较少步数出片：皮卡快速、AnyFlow；武戏档包括原版 H3 和社区组合（功夫 V7、武戏双段 8+6 步、武戏双段提速 6+6 步、写实人像、运镜强化），社区权重需在 Studio 按《武戏社区模型下载指南》下载。切换推理方案会清空已填的采样参数，改用新方案推荐默认值。"
                                 onChange={changeH3Profile} />
-                            <H3Input label="采样步数" value={h3Value("h3Steps")} type="number" min={1} placeholder={`默认 ${defaultH3Steps}`}
-                                help="主模型更新潜变量的次数。留空使用方案默认调度。"
+                            <H3Input label="采样步数" value={stagedProfile ? "" : h3Value("h3Steps")} type="number" min={1} disabled={stagedProfile}
+                                placeholder={stagedProfile ? `固定 ${defaultH3Steps} 步（两段）` : `默认 ${defaultH3Steps}`}
+                                help={stagedProfile ? "两段式武戏档位的分段与总步数由档位固定。" : "主模型更新潜变量的次数。留空使用方案默认调度。"}
                                 onChange={updateH3Value("h3Steps")} />
                             <H3Select label="主模型" value={h3Mode === "text" ? h3Value("h3Checkpoint") || "auto" : "auto"}
                                 options={h3Mode === "text" ? [["auto", "自动（FL2VA）"], ["fl2va", "FL2VA INT8"], ["ref2va", "Ref2VA INT8"]]
@@ -183,19 +187,19 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                         <details className="mt-3 border-t pt-2">
                             <summary className="cursor-pointer text-xs">采样、编码与输出</summary>
                             <div className="mt-2 grid grid-cols-2 gap-3">
-                                <H3Select label="采样器" value={h3Value("h3Sampler")} options={samplerOptions}
-                                    help="决定每一步如何用主模型的预测更新潜变量。" onChange={updateH3Value("h3Sampler")} />
-                                <H3Select label="步间缓存" value={h3Value("h3StepCache")}
-                                    options={[["", recommendedStepCache ? `方案默认（${h3StepCacheNames[recommendedStepCache] ?? recommendedStepCache}）` : "默认（关闭）"], ["off", "关闭"], ["liteca", "LiteCa（25/32 步推荐）"], ["tea", "Tea"], ["taylor", "Taylor"]]}
-                                    help={recommendedStepCache ? "复用相邻采样步的结果提速。原版 H3 与社区武戏档位默认用 LiteCa，选「关闭」可停用；仅对 10 步以上的确定性采样生效。" : "复用相邻采样步的结果提速。仅对 10 步以上的确定性采样生效，如原版 H3 32 步和社区 25 步 Euler；少步蒸馏方案会自动跳过。"} onChange={updateH3Value("h3StepCache")} />
+                                <H3Select label="采样器" value={stagedProfile ? "" : h3Value("h3Sampler")} options={samplerOptions} disabled={stagedProfile}
+                                    help={stagedProfile ? "两段式武戏档位固定为 er_sde → lcm。" : "决定每一步如何用主模型的预测更新潜变量。"} onChange={updateH3Value("h3Sampler")} />
+                                <H3Select label="步间缓存" value={stagedProfile ? "" : h3Value("h3StepCache")} disabled={stagedProfile}
+                                    options={[["", stagedProfile ? "固定（关闭）" : recommendedStepCache ? `方案默认（${h3StepCacheNames[recommendedStepCache] ?? recommendedStepCache}）` : "默认（关闭）"], ["off", "关闭"], ["liteca", "LiteCa（25/32 步推荐）"], ["tea", "Tea"], ["taylor", "Taylor"]]}
+                                    help={stagedProfile ? "两段式武戏档位固定关闭步间缓存。" : recommendedStepCache ? "复用相邻采样步的结果提速。原版 H3 与社区武戏档位默认用 LiteCa，选「关闭」可停用；仅对 10 步以上的确定性采样生效。" : "复用相邻采样步的结果提速。仅对 10 步以上的确定性采样生效，如原版 H3 32 步和社区 25 步 Euler；少步蒸馏方案会自动跳过。"} onChange={updateH3Value("h3StepCache")} />
                                 <H3Input label="提示词引导 CFG" type="number" min={0} step="any" value={h3Value("h3Cfg")} placeholder={`默认 ${profileDefaults.cfg}`}
                                     help="提高数值会加强提示词引导，过高也可能损伤自然度。" onChange={updateH3Value("h3Cfg")} />
                                 <H3Input label="调度偏移（视频/音频）" value={h3Value("h3Shift")} placeholder={`默认 ${profileDefaults.shift}`}
                                     help="分别改变视频和音频在采样各步的噪声分布。" onChange={updateH3Value("h3Shift")} />
                                 {h3Profile !== "base" && <H3Input label="LoRA 强度" type="number" step="any" value={h3Value("h3LoraStrength")} placeholder={communityProfile ? "组合倍率 1" : "默认 1"}
-                                    help={communityProfile ? "作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。" : "控制适配权重对主模型的影响，通常保持训练时使用的 1.0。"} onChange={updateH3Value("h3LoraStrength")} />}
-                                <H3Input label="自定义噪声表" value={h3Value("h3Knots")} placeholder="例如 1,0.5,0"
-                                    help="数值在 0 到 1 间递减，以 0 结尾。三个数表示两步。" onChange={updateH3Value("h3Knots")} />
+                                    help={stagedProfile ? "作为两段 LoRA 链的整组倍率，默认 1 就是武戏工作流配比；两段式档位不设 1.65 上限。" : communityProfile ? "作为整组 LoRA 权重的倍率，默认 1 就是作者推荐配比，调高后总权重最多 1.65。" : "控制适配权重对主模型的影响，通常保持训练时使用的 1.0。"} onChange={updateH3Value("h3LoraStrength")} />}
+                                <H3Input label="自定义噪声表" value={stagedProfile ? "" : h3Value("h3Knots")} disabled={stagedProfile} placeholder={stagedProfile ? "档位固定" : "例如 1,0.5,0"}
+                                    help={stagedProfile ? "两段式武戏档位使用档位自带的固定噪声表。" : "数值在 0 到 1 间递减，以 0 结尾。三个数表示两步。"} onChange={updateH3Value("h3Knots")} />
                                 <H3Select label="视频 VAE 编码" value={h3Value("h3VaeVideoEnc")}
                                     options={[["", "Tela 默认"], ["int8", "INT8"], ["fp16", "FP16"]]}
                                     help="把输入的首尾帧和视觉参考编码成潜变量。" onChange={updateH3Value("h3VaeVideoEnc")} />
@@ -209,8 +213,8 @@ export function VideoSettingsPanel({ config, model, onConfigChange, onConfigBatc
                         <details className="mt-3 text-xs text-muted-foreground">
                             <summary className="cursor-pointer">LoRA 和预设说明</summary>
                             <p className="mt-2">LoRA 是叠加到 H3 主模型上的适配权重。文戏快速档用较少步数出片：皮卡快速 6 步、AnyFlow 4 步；原版 H3 直接用主模型。</p>
-                            <p className="mt-2">武戏档位用社区模型：功夫 V7 组合、打斗 V2 组合、写实人像、运镜强化，默认 Euler 25 步、CFG 1.0、shift 12/3，提交时自动把触发词补到提示词开头。社区权重需按《武戏社区模型下载指南》在 Studio 手动下载。</p>
-                            <p className="mt-2">原版 H3 与社区武戏档位默认启用 LiteCa 步间缓存，可在「步间缓存」里选「关闭」停用；文戏快速档默认关闭。</p>
+                            <p className="mt-2">武戏档位用社区模型：功夫 V7 组合、武戏双段组合（8+6 步）、武戏双段提速组合（6+6 步）、写实人像、运镜强化；25 步档位默认 Euler、CFG 1.0、shift 12/3，提交时自动把触发词补到提示词开头。两段式武戏档位按 ShotVault 武戏工作流组合：一采 er_sde 跑高噪声段，二采 lcm 跑低噪声段，共用同一张噪声表与种子，固定关闭步间缓存。社区权重需按《武戏社区模型下载指南》在 Studio 手动下载。</p>
+                            <p className="mt-2">原版 H3 与 25 步社区武戏档位默认启用 LiteCa 步间缓存，可在「步间缓存」里选「关闭」停用；文戏快速档与两段式武戏档位默认关闭。</p>
                             <p className="mt-2">预设会一起选定适配权重和采样默认值。你可以覆盖步数或解码精度。例如，多参考用 Ref2VA，选 AnyFlow、6 步和 INT8 解码。</p>
                         </details>
                     </details>
@@ -243,11 +247,11 @@ export function h3VideoModeLabel(mode: NonNullable<ReturnType<typeof getH3VideoM
     return { text: "文生视频", frames: "首尾帧", reference: "多参考" }[mode];
 }
 
-function H3Select({ label, value, options, help, onChange }: { label: string; value: string; options: [string, string][]; help?: string; onChange: (value: string) => void }) {
+function H3Select({ label, value, options, help, disabled, onChange }: { label: string; value: string; options: [string, string][]; help?: string; disabled?: boolean; onChange: (value: string) => void }) {
     return (
         <label title={help} className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
             {label}
-            <select className="h-9 min-w-0 rounded-md border bg-popover px-2 text-sm text-popover-foreground" value={value} onChange={(event) => onChange(event.target.value)}>
+            <select disabled={disabled} className="h-9 min-w-0 rounded-md border bg-popover px-2 text-sm text-popover-foreground disabled:opacity-60" value={value} onChange={(event) => onChange(event.target.value)}>
                 {options.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
             </select>
         </label>

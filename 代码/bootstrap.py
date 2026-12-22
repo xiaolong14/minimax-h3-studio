@@ -52,6 +52,9 @@ PUBLIC_MODEL_ROOTS.extend(
     for item in os.environ.get("TELA_PUBLIC_MODEL_ROOTS", "").split(os.pathsep)
     if item.strip()
 )
+# 待执行计划（暂不实现）：之后可在启动时自动扫描公共模型库并建立 models/ 软链，
+# 包括 AutoDL 里 hash 命名的挂载文件（按文件大小与 safetensors 头匹配，同尺寸的两个 Pika LoRA 可任取其一）。
+# 目前由部署者手动搜索挂载区并写死软链，步骤与实测路径见文档《AutoDL 部署》第 2.3 节。
 PERSISTENT_ROOTS = [
     Path("/mnt/workspace").resolve(),
     Path("/mnt/systemDisk").resolve(),

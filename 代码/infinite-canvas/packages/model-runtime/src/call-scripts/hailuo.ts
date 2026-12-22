@@ -150,9 +150,12 @@ for (const { kind, name } of order) {
 }
 const inferenceFields = ${JSON.stringify(H3_INFERENCE_FIELDS)};
 if (studioMode) {
+    const stagedProfile = options.h3Inference === "combat" || options.h3Inference === "combat_fast";
+    const fixedFields = stagedProfile ? ["steps", "sampler", "knots", "step_cache"] : [];
     for (const [key, field] of Object.entries(inferenceFields)) {
         if ((field === "checkpoint" && mode !== "text") ||
-            (field === "lora_strength" && options.h3Inference === "base")) {
+            (field === "lora_strength" && options.h3Inference === "base") ||
+            fixedFields.includes(field)) {
             continue;
         }
         const value = typeof options[key] === "string" ? options[key].trim() : "";
@@ -164,7 +167,8 @@ if (studioMode) {
         custom.quality = options.h3Quality;
     }
     if (options.h3Seed !== undefined && options.h3Seed !== "") {
-        custom.seed = options.h3Seed;
+        const seed = Number(options.h3Seed);
+        custom.seed = Number.isInteger(seed) ? seed : options.h3Seed;
     }
     if (options.h3Spark !== undefined && options.h3Spark !== "") {
         custom.spark = options.h3Spark === "true";

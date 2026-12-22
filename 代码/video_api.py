@@ -684,6 +684,9 @@ class VideoAPI:
         }
         for field, value in extensions.items():
             if field in RENDER_OPTIONS:
+                if field == "seed" and isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
+                    # 次元创作等调用脚本会把输入框里的种子按文本提交，这里转成整数再交给任务校验。
+                    value = int(value)
                 internal[field] = value
         internal["audio"] = audio_mode
         if audio_mode == "none":
